@@ -22,6 +22,9 @@ Both transports carry the same JSON messages. Every message is a JSON object wit
   - Frames are any whole number of samples; the puck sends 20 ms (640 bytes), the hub sends 20–60 ms.
 - Finding the hub: the puck browses mDNS for `_pucksley._tcp` (TXT `path=/puck`, `id=<hub id>`, `v=1`),
   unless a hub URL was set in its Wi-Fi setup page or sent with `hubaddr`.
+  - The puck connects to the first IPv4 address in the answer. So the hub answers on each network
+    it's on with only the address it has there (a machine with Docker, a virtual machine or a VPN
+    has addresses a puck can't reach), and keeps that right as its addresses change.
 
 ### USB serial (setup, and a fallback transport)
 
@@ -196,7 +199,9 @@ The puck saves them in flash and uses them only while no hub answers:
 
 The requests come from the speech plugins (`IDirectSpeechToText`, `IDirectTextToSpeech` in the
 SDK): Deepgram, OpenAI (or an OpenAI-compatible cloud server such as Groq), ElevenLabs and Azure
-can be called from the puck; local Whisper and Piper can't (they only run on the hub). The keys travel in
+can be called from the puck; local Whisper and Piper can't (they only run on the hub). The puck reads
+an answer up to 16 levels deep (10 up to firmware 1.2.1, so the hub asks Deepgram for punctuation
+rather than smart formatting, whose paragraphs sit at level 11). The keys travel in
 the clear on the local network (like everything else on the `ws://` link) and sit in the puck's
 flash: use keys you can revoke, ideally with spending limits.
 

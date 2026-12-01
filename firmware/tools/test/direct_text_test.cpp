@@ -209,6 +209,33 @@ void jsonPaths() {
   CHECK_EQ(std::string(jsonAt(v, "nothing") | "fallback"), "fallback");
 }
 
+// What Deepgram really sends for "smart_format=true": words with timings, and paragraphs of sentences that
+// sit 11 levels down. ArduinoJson reads 10 levels by default, so the puck couldn't read any Deepgram answer.
+void deepAnswers() {
+  const std::string deepgram = R"({"metadata":{"request_id":"r","duration":2.1,"channels":1,"models":["m"],
+    "model_info":{"m":{"name":"general-nova-3","version":"v","arch":"nova-3"}}},
+    "results":{"channels":[{"alternatives":[{"transcript":"Who won the game?","confidence":0.99,
+      "words":[{"word":"who","start":0.1,"end":0.3,"confidence":0.99,"punctuated_word":"Who"}],
+      "paragraphs":{"transcript":"\nWho won the game?","paragraphs":[{"sentences":[{"text":"Who won the game?","start":0.1,"end":1.9}],
+        "num_words":4,"start":0.1,"end":1.9}]}}]}]}})";
+  JsonDocument plain;
+  CHECK(deserializeJson(plain, deepgram) == DeserializationError::TooDeep);   // why readAnswer exists
+
+  JsonDocument d;
+  CHECK(readAnswer(d, deepgram));
+  JsonVariantConst v = d.as<JsonVariantConst>();
+  CHECK_EQ(std::string(jsonAt(v, "results.channels.0.alternatives.0.transcript") | ""), "Who won the game?");
+  CHECK_EQ(std::string(jsonAt(v, "results.channels.0.alternatives.0.paragraphs.paragraphs.0.sentences.0.text") | ""), "Who won the game?");
+
+  JsonDocument bad;
+  CHECK(!readAnswer(bad, "<html>502 Bad Gateway</html>"));
+  CHECK(!readAnswer(bad, R"({"text":"cut off in the mid)"));
+  std::string endless(kAnswerDepth + 1, '[');   // deeper than the stack allows for: refused, not crashed
+  CHECK(!readAnswer(bad, endless + std::string(kAnswerDepth + 1, ']')));
+  std::string deepest(kAnswerDepth, '[');
+  CHECK(readAnswer(bad, deepest + std::string(kAnswerDepth, ']')));
+}
+
 int main() {
   screenText();
   speechText();
@@ -218,6 +245,7 @@ int main() {
   resample();
   encoders();
   jsonPaths();
+  deepAnswers();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

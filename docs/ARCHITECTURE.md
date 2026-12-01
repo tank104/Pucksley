@@ -51,6 +51,10 @@ connections fit next to Wi-Fi and the display's DMA buffers.
                                          PluginManager ◀── tools / context / controls ── AnthropicChatModel (official SDK, streaming)
 ```
 
+- **MdnsAdvertiser**: announces the hub as `_pucksley._tcp`, once per network the machine is on,
+  each with the address the hub has on that network (a puck takes the first address it's told, and
+  Docker's or a virtual machine's is no use to it). It looks again when the addresses change and
+  every 10 s: a hub started at login is usually running before the network has an address.
 - **PuckManager**: handshake and approval. USB pucks are trusted; Wi‑Fi pucks show a code to approve
   in the web page, then present a token. It also pushes each puck's settings, controls, timers and the
   now-playing state of the media source it follows.

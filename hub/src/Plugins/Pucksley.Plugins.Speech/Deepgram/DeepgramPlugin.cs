@@ -94,7 +94,7 @@ public sealed class DeepgramPlugin : SpeechPlugin<DeepgramSettings>, IStreamingS
     {
         var s = Settings;
         if (NullIfBlank(s.ApiKey) is not { } key) return null;
-        return new DirectTranscription(Service, ListenUrl(s, language).AbsoluteUri,   // escaped: the puck sends it as is
+        return new DirectTranscription(Service, ListenUrl(s, language, forPuck: true).AbsoluteUri,   // escaped: the puck sends it as is
             [$"Authorization: Token {key}", "Content-Type: audio/wav", "Accept: application/json"],
             Multipart: false, [], TextField: TranscriptPath);
     }
@@ -108,11 +108,18 @@ public sealed class DeepgramPlugin : SpeechPlugin<DeepgramSettings>, IStreamingS
         return new(StatusLevel.Ok, $"Ready: {Or(s.Model, DefaultModel)}, recognising {Or(s.Language, "the hub's language")}{listening}");
     }
 
-    /// <summary>The /v1/listen address with every option in the query, so the puck can use it as is.</summary>
-    internal static Uri ListenUrl(DeepgramSettings s, string? hubLanguage)
+    /// <summary>
+    /// The /v1/listen address with every option in the query, so the puck can use it as is.
+    /// <para>
+    /// <paramref name="forPuck"/>: punctuation only, not smart formatting. Smart formatting always adds
+    /// "paragraphs" to the answer, nested deeper than pucks up to firmware 1.2.1 can read (they said
+    /// "Deepgram sent back something I couldn't read" to every question). The words are the same.
+    /// </para>
+    /// </summary>
+    internal static Uri ListenUrl(DeepgramSettings s, string? hubLanguage, bool forPuck = false)
     {
         var model = Or(s.Model, DefaultModel);
-        var query = new List<string> { $"model={Uri.EscapeDataString(model)}", "smart_format=true" };
+        var query = new List<string> { $"model={Uri.EscapeDataString(model)}", forPuck ? "punctuate=true" : "smart_format=true" };
         if (LanguageFor(NullIfBlank(s.Language) ?? hubLanguage) is { } lang) query.Add($"language={Uri.EscapeDataString(lang)}");
         else query.Add("detect_language=true");
         if (!s.ImproveModels) query.Add("mip_opt_out=true");

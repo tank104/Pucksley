@@ -1,14 +1,26 @@
-// A value deep inside a JSON answer, found by a dotted path the hub sends ("results.channels.0.alternatives.0.transcript").
+// Reading a cloud service's JSON answer, and a value deep inside it, found by a dotted path the hub sends
+// ("results.channels.0.alternatives.0.transcript").
 // Header-only so the desktop tests can use it with ArduinoJson.
 #pragma once
 
 #include <ArduinoJson.h>
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string>
 
 namespace hub {
 namespace direct {
+
+// How deep an answer may nest. ArduinoJson stops at 10 unless told otherwise, and Deepgram's answer goes to 11
+// (results > channels > alternatives > paragraphs > paragraphs > sentences), so every Deepgram answer was
+// "something I couldn't read". Each level costs the task some stack, so it isn't unlimited.
+constexpr uint8_t kAnswerDepth = 16;
+
+// Parses a whole answer. False when it isn't JSON (or nests deeper than kAnswerDepth, or there's no memory).
+inline bool readAnswer(JsonDocument& d, const std::string& body) {
+  return !deserializeJson(d, body, DeserializationOption::NestingLimit(kAnswerDepth));
+}
 
 // Each part is a property name, or a number that indexes an array. A plain name ("text") is the top-level property.
 // Null (unset) when anything on the way is missing.
