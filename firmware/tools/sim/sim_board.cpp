@@ -14,6 +14,7 @@
 uint32_t g_now = 1000;
 uint8_t g_fb[LCD_W * LCD_H * 3];
 bool g_lifted = false;
+float g_dial = 0;
 bool g_usb = false;
 bool g_quiet = false;
 static bool s_displayOn = true;
@@ -77,6 +78,11 @@ void setInputMode(InputMode m) {
 InputMode inputMode() { return s_mode; }
 float heading() { return 0; }
 bool lifted() { return g_lifted; }
+bool heldDial(float* d) {
+  if (!g_lifted) return false;
+  *d = g_dial;
+  return true;
+}
 uint32_t lastActivityMs() { return g_now; }
 void setTurnSensitivity(float) {}
 void setTurnFlip(bool) {}

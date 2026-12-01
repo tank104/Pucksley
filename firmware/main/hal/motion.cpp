@@ -288,6 +288,44 @@ void updateActivity(const float w[3], float amag, uint32_t now) {
   }
 }
 
+// Held up, a dial that turns with the hand: which way down is on the screen. Turning the puck like
+// a steering wheel moves it, and so does rolling the wrist with it tipped in the palm, the two ways
+// a hand turns something it's holding; tipping it toward the face or swinging the arm doesn't. The
+// up vector is carried along by the gyro (no lag) and pulled toward the accelerometer's (no drift,
+// and always back to where it was).
+std::atomic<float> s_dialDeg{0};
+std::atomic<bool> s_dialValid{false};
+float s_dialUp[3] = {0, 0, kScreenUpZ};
+bool s_dialSeeded = false;
+constexpr float kDialPull = 0.02f;        // per sample toward the accelerometer (~0.15 s at ~333 Hz)
+constexpr float kDialMinPlane = 0.3f;     // "down" must lean into the screen's plane this much (~17°) to have a direction
+
+void updateDial(const float a[3], const float w[3], float amag, float dt) {
+  if (!s_dialSeeded) {
+    if (amag < 0.5f) return;
+    for (int i = 0; i < 3; i++) s_dialUp[i] = a[i] / amag;
+    s_dialSeeded = true;
+  }
+  // A vector fixed in the room, seen from the turning puck: u -= (w x u) dt
+  const float k = dt * (float)M_PI / 180.0f;
+  const float wx = w[0] * k, wy = w[1] * k, wz = w[2] * k;
+  float u[3] = {s_dialUp[0], s_dialUp[1], s_dialUp[2]};
+  const float c[3] = {wy * u[2] - wz * u[1], wz * u[0] - wx * u[2], wx * u[1] - wy * u[0]};
+  for (int i = 0; i < 3; i++) u[i] -= c[i];
+  if (amag > 0.5f) {
+    const float pull = fabsf(amag - 1.0f) < 0.15f ? kDialPull : kDialPull / 5;  // trust a busy accelerometer less
+    for (int i = 0; i < 3; i++) u[i] += pull * (a[i] / amag - u[i]);
+  }
+  const float n = sqrtf(sqr(u[0]) + sqr(u[1]) + sqr(u[2]));
+  if (n < 0.1f) return;
+  for (int i = 0; i < 3; i++) s_dialUp[i] = u[i] / n;
+  const float plane = sqrtf(sqr(s_dialUp[0]) + sqr(s_dialUp[1]));
+  s_dialValid = plane > kDialMinPlane;
+  // Turning the puck by +φ about z (counter-clockwise) turns "up" by -φ on the screen; a Turn is
+  // TURN_SIGN·φ. So in Turn's sense (clockwise positive), the dial is -TURN_SIGN·angle(up).
+  if (s_dialValid.load()) s_dialDeg = -TURN_SIGN * atan2f(s_dialUp[1], s_dialUp[0]) * 180.0f / (float)M_PI;
+}
+
 // Held up and aimed at the screen: the hand's yaw moves the pointer sideways, its pitch up/down.
 // u: up (gravity reaction) in device axes. f: where the puck points, out of its back (-z when the
 // screen faces the user). r = f x u points to the user's right. Yaw is rotation about u, pitch
@@ -454,10 +492,17 @@ void motionPoll(uint32_t now) {
   updateShake(amag, now);
   updateActivity(wc, amag, now);
   updatePointer(a, wc, amag, dt, now);
+  updateDial(a, wc, amag, dt);
 }
 
 float motionHeading() { return s_heading.load(); }
 bool motionLifted() { return s_lifted.load(); }
+
+bool motionHeldDial(float* deg) {
+  if (!s_ok || !s_lifted.load() || !s_dialValid.load()) return false;
+  *deg = s_dialDeg.load();
+  return true;
+}
 
 int motionDiag(char* buf, size_t len) {
   if (!s_ok) return snprintf(buf, len, "imu=0");

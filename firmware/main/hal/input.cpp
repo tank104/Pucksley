@@ -161,6 +161,7 @@ void setInputMode(InputMode mode) { detail::s_mode = mode; }
 InputMode inputMode() { return detail::s_mode.load(); }
 float heading() { return detail::motionHeading(); }
 bool lifted() { return detail::motionLifted(); }
+bool heldDial(float* deg) { return detail::motionHeldDial(deg); }
 uint32_t lastActivityMs() { return detail::s_lastActivity.load(); }
 
 void setTurnSensitivity(float k) {

@@ -81,6 +81,7 @@ void motionPoll(uint32_t nowUs);
 void motionModeChanged(InputMode mode);
 float motionHeading();
 bool motionLifted();
+bool motionHeldDial(float* deg);
 // Through motionBegin's first half second it lay flat, screen up, and didn't move: whatever woke
 // it from sleep was a knock, not someone picking it up.
 bool motionSettled();

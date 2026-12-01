@@ -32,6 +32,10 @@ void setInputMode(InputMode mode);      // faces call this when the trackpad fac
 InputMode inputMode();
 float heading();                        // total degrees turned since boot (clockwise +), drift-corrected
 bool lifted();                          // true when the puck is held up (screen not facing up)
+// Held up: which way down is on the screen, in degrees, clockwise positive like Turn (before
+// sensitivity and flip). Turning the puck like a wheel, or rolling the wrist with it tipped in the
+// palm, moves it; it doesn't drift. False when it isn't held up.
+bool heldDial(float* deg);
 uint32_t lastActivityMs();              // millis() of the last touch, turn, button or motion
 void setTurnSensitivity(float k);       // multiplies Turn values (from cfg.sens)
 void setTurnFlip(bool flip);            // reverses Turn direction (from cfg.flip)
