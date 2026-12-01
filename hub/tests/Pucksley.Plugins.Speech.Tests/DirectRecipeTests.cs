@@ -89,7 +89,9 @@ public class DirectRecipeTests
         var plugin = await StartAsync<DeepgramPlugin>(new DeepgramSettings { ApiKey = "dg-key", KeyTerms = ["Tāmaki"] });
         var stt = plugin.GetDirectTranscription("en-NZ")!;
         Assert.False(stt.Multipart);
-        Assert.Equal("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en-NZ&mip_opt_out=true&keyterm=T%C4%81maki", stt.Url);
+        // punctuation, not smart formatting: its "paragraphs" nest deeper than pucks up to 1.2.1 can read
+        Assert.Equal("https://api.deepgram.com/v1/listen?model=nova-3&punctuate=true&language=en-NZ&mip_opt_out=true&keyterm=T%C4%81maki", stt.Url);
+        Assert.Contains("smart_format=true", DeepgramPlugin.ListenUrl(new DeepgramSettings { ApiKey = "dg-key" }, "en-NZ").Query);   // the hub's own requests keep it
         Assert.Contains("Authorization: Token dg-key", stt.Headers);
         Assert.Contains("Content-Type: audio/wav", stt.Headers);
         Assert.Empty(stt.Fields);

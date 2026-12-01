@@ -199,7 +199,9 @@ The puck saves them in flash and uses them only while no hub answers:
 
 The requests come from the speech plugins (`IDirectSpeechToText`, `IDirectTextToSpeech` in the
 SDK): Deepgram, OpenAI (or an OpenAI-compatible cloud server such as Groq), ElevenLabs and Azure
-can be called from the puck; local Whisper and Piper can't (they only run on the hub). The keys travel in
+can be called from the puck; local Whisper and Piper can't (they only run on the hub). The puck reads
+an answer up to 16 levels deep (10 up to firmware 1.2.1, so the hub asks Deepgram for punctuation
+rather than smart formatting, whose paragraphs sit at level 11). The keys travel in
 the clear on the local network (like everything else on the `ws://` link) and sit in the puck's
 flash: use keys you can revoke, ideally with spending limits.
 

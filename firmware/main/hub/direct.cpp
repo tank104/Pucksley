@@ -498,7 +498,7 @@ bool transcribe(int turn, size_t from, size_t to, std::string& text, std::string
     return false;
   }
   JsonDocument d(&s_psram);
-  if (deserializeJson(d, body)) {
+  if (!readAnswer(d, body)) {
     err = s_cfg.sttName + " sent back something I couldn't read.";
     return false;
   }
