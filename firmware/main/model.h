@@ -115,6 +115,7 @@ struct Model {
   bool sound = true;
   int dimSec = 30;              // 0 = never
   int offSec = 300;             // 0 = never
+  int sleepSec = 300;           // on battery, unused this long: deep sleep until picked up (0 = never)
   float sens = 1.0f;
   bool flip = false;
   int spk = 70;                 // speaker volume 0..100

@@ -9,13 +9,18 @@ import { store, refreshStatus, puckById } from './store.js';
 // ------------------------------------------------------------------ pucks
 
 export function puckState(p) {
-  if (!p || !p.connected) return { state: 'offline', label: 'Offline' };
+  if (!p || !p.connected) return { state: 'offline', label: p?.asleep ? 'Asleep' : 'Offline' };
   switch (p.voice) {
     case 'listening': return { state: 'listening', label: 'Listening…' };
     case 'thinking': return { state: 'thinking', label: 'Thinking…' };
     case 'speaking': return { state: 'speaking', label: 'Speaking…' };
     default: return { state: 'idle', label: 'Ready' };
   }
+}
+
+/** A puck that isn't connected: asleep (it said so before it went; picking it up wakes it), or gone. */
+export function awayText(p, seenWord = 'last seen') {
+  return p.asleep ? `Asleep · ${fmtAgo(p.lastSeen)}` : `Offline · ${seenWord} ${fmtAgo(p.lastSeen)}`;
 }
 
 /** The round puck: a dial ring around a dark screen that shows what the assistant is doing. */
@@ -70,7 +75,7 @@ export function transportLabel(t) {
 }
 
 export function transportBadges(p) {
-  if (!p.connected) return [h('span', { class: 'badge badge-muted' }, 'Offline')];
+  if (!p.connected) return [h('span', { class: 'badge badge-muted' }, p.asleep ? 'Asleep' : 'Offline')];
   return (p.transports || []).map((t) => h('span', { class: 'badge badge-conn' }, icon(t === 'usb' ? 'usb' : 'wifi', { size: 13 }), transportLabel(t)));
 }
 
@@ -103,7 +108,7 @@ export function puckTile(p, { onClick } = {}) {
     puckOrb(st.state, 48, st.label),
     h('div', { class: 'puck-tile-text' },
       h('div', { class: 'puck-tile-name' }, p.name || p.deviceName || p.id),
-      h('div', { class: 'puck-tile-sub' }, [p.room, p.connected ? st.label : `Offline · seen ${fmtAgo(p.lastSeen)}`].filter(Boolean).join(' · '))),
+      h('div', { class: 'puck-tile-sub' }, [p.room, p.connected ? st.label : awayText(p, 'seen')].filter(Boolean).join(' · '))),
     h('div', { class: 'puck-tile-meta' },
       p.connected && sig ? signalBars(sig.bars) : null,
       p.connected ? batteryIcon(p) : null));

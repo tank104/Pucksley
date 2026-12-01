@@ -148,5 +148,21 @@ void es7210SetGain(int gainDb) {
 
 bool es7210Ok() { return s_present; }
 
+// Standby, as Espressif's driver stops it (es7210_stop): every mic, the bias and the ADCs off,
+// the clocks gated, then the chip's own power down
+void es7210Suspend() {
+  if (!s_present) return;
+  I2cGuard lock;
+  writeReg(REG_MIC1_POWER, 0xFF);
+  writeReg(REG_MIC2_POWER, 0xFF);
+  writeReg(REG_MIC3_POWER, 0xFF);
+  writeReg(REG_MIC4_POWER, 0xFF);
+  writeReg(REG_MIC12_POWER, 0xFF);
+  writeReg(REG_MIC34_POWER, 0xFF);
+  writeReg(REG_ANALOG, 0xC0);
+  writeReg(REG_CLOCK_OFF, 0x7F);
+  writeReg(REG_POWER_DOWN, 0x07);
+}
+
 }  // namespace detail
 }  // namespace hal

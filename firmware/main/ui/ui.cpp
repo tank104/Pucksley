@@ -3,6 +3,7 @@
 #include "../ui.h"
 #include <stdio.h>
 #include <string.h>
+#include "../platform.h"
 #include "ui_common.h"
 
 namespace ui {
@@ -24,6 +25,16 @@ static NetState s_setupFor = NetState::Online;
 static uint32_t s_wakeMs = 0;
 static bool s_dimmed = false;
 static int s_brightApplied = -1;
+
+// deep sleep (hal::deepSleep): on battery, unused for g_model.sleepSec, the puck sleeps until it's
+// picked up. Woken but then not used (a glance at the clock, a nudge), it goes back sooner.
+static constexpr uint32_t kGlanceSleepMs = 40000;
+static constexpr uint32_t kSleepRetryMs = 10u * 60u * 1000u;  // the motion sensor couldn't be armed
+static constexpr uint32_t kLiftWaitMs = 10000;                // woken by a lift: how long to wait for the hub
+static bool s_usedSinceStart = false;   // touched, turned, pressed, or the assistant was busy
+static uint32_t s_startMs = 0;
+static uint32_t s_sleepRetryAt = 0;
+static bool s_liftPending = false;       // woken by being picked up, lift to talk on: listen once it can
 
 static bool isModal(FaceId f) { return f == F_CONFIRM || f == F_SETUP; }
 
@@ -103,14 +114,51 @@ static bool keepAwake() {
   return false;
 }
 
+static bool timersRunning(uint32_t now) {
+  for (const Timer& t : g_model.timers)
+    if (t.active && (int32_t)(now - t.endsAtMs) < 60000) return true;  // counting, or rang under a minute ago
+  return false;
+}
+
+// What has to be true to sleep, besides being unused for long enough
+static bool sleepAllowed(uint32_t now) {
+  if (g_model.sleepSec <= 0) return false;
+  if (hal::usbPowered() || hal::batteryPercent() < 0) return false;  // on the charger: stay connected
+  if (keepAwake() || hal::micActive() || timersRunning(now)) return false;  // a timer rings on the puck
+  if (hub::portalOpen() || picker::isOpen() || overlay::powerOpen()) return false;
+  if (s_sleepRetryAt && (int32_t)(now - s_sleepRetryAt) < 0) return false;
+  return true;
+}
+
+static void goToSleep(uint32_t now) {
+  if (!hal::armWakeOnMotion()) {
+    // Nothing would wake it (hal logged why): stay up as before, and try again later
+    s_sleepRetryAt = (now + kSleepRetryMs) | 1;
+    return;
+  }
+  hub::sleep();      // the hub told, the link closed, Wi-Fi off
+  hal::deepSleep();  // until it's picked up (waking restarts)
+}
+
 static void powerPolicy(uint32_t now) {
-  if (!hal::displayOn()) return;  // stays off until hal reports a Wake
   uint32_t last = hal::lastActivityMs();
   if ((int32_t)(s_wakeMs - last) > 0) last = s_wakeMs;
   // Signed: the input task can note activity after `now` was read
   int32_t sinceActivity = (int32_t)(now - last);
   uint32_t idle = sinceActivity > 0 ? (uint32_t)sinceActivity : 0;
   if (keepAwake()) idle = 0;
+
+  // Deep sleep, whether the screen is on or already off. Woken from it and not used since (and not
+  // being held up), it goes back after a glance's worth.
+  uint32_t sleepAfter = (uint32_t)g_model.sleepSec * 1000u;
+  if (hal::wakeReason() != hal::WakeReason::PowerOn && !s_usedSinceStart && !hal::lifted() && sleepAfter > kGlanceSleepMs)
+    sleepAfter = kGlanceSleepMs;
+  if (idle > sleepAfter && sleepAllowed(now)) {
+    goToSleep(now);
+    return;
+  }
+
+  if (!hal::displayOn()) return;  // stays off until hal reports a Wake
   if (g_model.offSec > 0 && idle > (uint32_t)g_model.offSec * 1000u) {
     hal::setDisplayOn(false);
     return;
@@ -179,12 +227,41 @@ void begin() {
   overlay::create();
 
   s_wakeMs = lv_tick_get();
+  s_startMs = millis();
   applyBrightness(g_model.bright);
   show(F_ASSISTANT);
   linkChanged();
+  // Picked up while it slept: with lift to talk on, it listens once the hub answers, as picking
+  // it up would have done awake
+  s_liftPending = hal::wakeReason() == hal::WakeReason::Motion;
+}
+
+// Woken by being picked up: wait (a little) for the hub, then listen if it's still held up.
+// Put down, used some other way, or no hub in time: forget it.
+static void liftFromSleep(uint32_t now) {
+  if (!s_liftPending) return;
+  const uint32_t since = now - s_startMs;
+  // lifted() is known within a few ms of the input task starting; give a hand-held puck a moment
+  if (!g_model.lift || s_usedSinceStart || since > kLiftWaitMs || (since > 1500 && !hal::lifted())) {
+    s_liftPending = false;
+    return;
+  }
+  // The hub, not direct mode: Wi-Fi comes up a moment before the hub answers, and the hub
+  // arriving would cut a direct-mode question short. Direct mode once the hub's clearly not there.
+  const bool canTalk = g_model.linked || (g_model.direct && since > 6000);
+  if (!hal::lifted() || !canTalk) return;
+  s_liftPending = false;
+  if (isModal(s_cur) || picker::isOpen() || overlay::powerOpen()) return;
+  if (g_model.ai != AiState::Idle && g_model.ai != AiState::Error) return;
+  s_liftTalking = true;
+  startTalking("lift");
 }
 
 void handleInput(const InputEvent& e) {
+  // Using it, as opposed to just picking it up or putting it down (for the sleep policy). A hand
+  // lifting it twists it too: turns while it's held up don't count.
+  if (e.type != Ev::Wake && e.type != Ev::Lifted && e.type != Ev::Laid && !(e.type == Ev::Turn && hal::lifted()))
+    s_usedSinceStart = true;
   // Anything the hal hands us is a person: the screen comes back to full brightness
   if (e.type == Ev::Wake || !hal::displayOn()) {
     wake();
@@ -261,6 +338,7 @@ void update(uint32_t dirty) {
       startTalking("hub");
   }
   if (dirty & D_AI) {
+    if (g_model.ai != AiState::Idle) s_usedSinceStart = true;
     // the assistant is talking to someone: make sure they can see it
     if ((g_model.ai == AiState::Thinking || g_model.ai == AiState::Speaking) && s_cur != F_ASSISTANT && !isModal(s_cur) &&
         !picker::isOpen()) {
@@ -303,6 +381,7 @@ void tick(uint32_t now) {
   if (s_cur != F_NONE && FACES[s_cur]->tick) FACES[s_cur]->tick(now);
   picker::tick(now);
   overlay::tick(now);
+  liftFromSleep(now);
   powerPolicy(now);
 }
 

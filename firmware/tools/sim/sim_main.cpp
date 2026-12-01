@@ -27,6 +27,7 @@ struct Shot {
   std::vector<uint8_t> px;  // THUMB x THUMB RGB
 };
 std::vector<Shot> shots;
+bool g_failed = false;  // a behaviour check failed (the exit code says so)
 
 void run(uint32_t ms) {
   uint32_t end = g_now + ms;
@@ -318,6 +319,57 @@ int main(int argc, char** argv) {
   snap("24_picker");
   ev(Ev::LongPress);
   run(500);
+
+  // ---- the picker held in the hand: the twist moves it (and a hand's wobble of a turn doesn't),
+  // a thumb's short flick moves one face, a press that slid a little still opens
+  {
+    auto check = [](const char* what, const char* want) {
+      const bool ok = !strcmp(ui::currentFace(), want);
+      printf("check %-34s %s (face %s)\n", what, ok ? "ok" : "FAIL", ui::currentFace());
+      if (!ok) g_failed = true;
+    };
+    g_lifted = true;
+    g_dial = 40;
+    ev(Ev::Button);
+    run(400);
+    snap("24b_picker_held");
+    // the wobble of a hand: a gyro turn while held does nothing
+    turn(60);
+    // a flick: 50 px of drag (no step), 65 px by the time it lifts
+    ev(Ev::TouchDown, 0, CX + 40, CY);
+    ev(Ev::TouchMove, 0, CX - 10, CY);
+    ev(Ev::TouchUp, 0, CX - 25, CY);
+    ev(Ev::Swipe, 0, CX - 25, CY, 'l');
+    run(300);
+    // a thumb press that slid 18 px (no Tap follows it)
+    ev(Ev::TouchDown, 0, CX, CY);
+    ev(Ev::TouchMove, 0, CX + 12, CY + 14);
+    ev(Ev::TouchUp, 0, CX + 12, CY + 14);
+    run(200);
+    check("held: flick, then a sloppy press", "home");
+
+    // twist: one step and back, then held twisted (two more), then one back
+    ev(Ev::Button);
+    run(400);
+    g_dial = 40 + 20;
+    run(100);
+    g_dial = 40;
+    run(100);
+    g_dial = 40 + 22;
+    run(1000);                // 0 ms: one; 550: another; 850: another
+    g_dial = 40;
+    run(100);
+    g_dial = 40 - 20;
+    run(100);
+    g_dial = 40;
+    run(100);
+    ev(Ev::Button);
+    run(300);
+    // home (1) +1 = controls, then +3 = spin... from home: controls, timer, status, spin; back one: status
+    check("held: twist, twist and hold, back", "status");
+    g_lifted = false;
+    request("assistant");
+  }
   SET(g_model.notifyText, "Your pasta timer is done");
   g_model.notifyKind = NotifyKind::Alert;
   g_model.notifyAt = g_now;
@@ -344,5 +396,5 @@ int main(int argc, char** argv) {
 
   sheet();
   printf("wrote out/*.png and out/sheet.png\n");
-  return 0;
+  return g_failed ? 1 : 0;
 }

@@ -47,6 +47,11 @@
 // ---- buttons
 #define PIN_BOOT_BTN 0   // BOOT, active low. The PWR key is read through the AXP2101.
 
+// ---- motion sensor interrupt: the QMI8658's INT1 (net QMI_INT1 on the schematic). An RTC pin, so
+// the sensor's wake-on-motion line can wake the chip from deep sleep. The AXP2101's IRQ isn't wired
+// to the ESP32, so the PWR key can't wake it; BOOT and motion can.
+#define PIN_IMU_INT 21
+
 // ---- motion: which way is "clockwise" when the puck lies screen-up on the desk.
 // QMI8658 gyro z is counter-clockwise-positive seen from above (right-hand rule, z out of the
 // screen), so clockwise = -gz. Flip here if the board turns out to be mounted the other way.

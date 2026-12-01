@@ -77,6 +77,7 @@ public sealed class HubHandshakeTests(HubFixture hub) : HubTestBase(hub)
         Assert.Equal(70, cfg["spk"]!.GetValue<int>());
         Assert.Equal(30, cfg["mic"]!.GetValue<int>());
         Assert.True(cfg["lift"]!.GetValue<bool>());
+        Assert.Equal(300, cfg["sleep"]!.GetValue<int>());   // 5 min on the page, in seconds to the puck
         Assert.Equal("Kitchen", S(cfg, "name"));
 
         Assert.Equal(3, frames[3].Json!["n"]!.GetValue<int>());
@@ -196,6 +197,37 @@ public sealed class HubHandshakeTests(HubFixture hub) : HubTestBase(hub)
         await FixtureWait(() => Hub.Pucks.Session(puck.Id) is null, "disconnect noticed");
         var after = await Hub.GetJsonAsync("api/status");
         Assert.False(after["pucks"]!.AsArray().Single(x => S(x!.AsObject(), "id") == puck.Id)!["connected"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_puck_that_goes_to_sleep_shows_asleep_until_it_wakes_and_connects_again()
+    {
+        string id, token;
+        await using (var puck = await Hub.ConnectApprovedAsync())
+        {
+            (id, token) = (puck.Id, puck.Token!);
+            await puck.SendAsync(new JsonObject { ["t"] = "sleep" });
+            // The hub lets it go at once rather than waiting out the silence
+            Assert.True(await puck.WaitClosedAsync(TimeSpan.FromSeconds(5)), "the link wasn't closed");
+        }
+        await FixtureWait(() => Hub.Pucks.Session(id) is null, "disconnect noticed");
+        JsonObject Listed(JsonObject status) => status["pucks"]!.AsArray().Single(x => S(x!.AsObject(), "id") == id)!.AsObject();
+        var asleep = Listed(await Hub.GetJsonAsync("api/status"));
+        Assert.Equal((false, true), (asleep["connected"]!.GetValue<bool>(), asleep["asleep"]!.GetValue<bool>()));
+
+        // Picked up: it connects again and is awake
+        await using var woke = await Hub.ConnectAsync(id);
+        await woke.HelloAsync(token);
+        Assert.True((await woke.WaitForAsync("welcome"))["ok"]!.GetValue<bool>());
+        await woke.WaitForAsync("state");
+        Assert.Null(Hub.Pucks.Record(id)!.SleptAt);
+        var awake = Listed(await Hub.GetJsonAsync("api/status"));
+        Assert.Equal((true, false), (awake["connected"]!.GetValue<bool>(), awake["asleep"]!.GetValue<bool>()));
+
+        // Gone without saying so is just offline
+        await woke.CloseAsync();
+        await FixtureWait(() => Hub.Pucks.Session(id) is null, "disconnect noticed");
+        Assert.False(Listed(await Hub.GetJsonAsync("api/status"))["asleep"]!.GetValue<bool>());
     }
 
     [Fact]

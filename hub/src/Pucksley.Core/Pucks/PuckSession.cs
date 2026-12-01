@@ -198,6 +198,9 @@ public sealed class PuckSession
             case "hello":
                 UpdateFromHello(m);
                 break;
+            case "sleep":
+                _manager.OnSleep(this);
+                break;
         }
     }
 

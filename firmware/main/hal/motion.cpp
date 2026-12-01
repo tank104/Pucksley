@@ -4,6 +4,7 @@
 #include <string.h>
 #include <atomic>
 #include <math.h>
+#include <driver/gpio.h>
 #include <SensorQMI8658.hpp>
 #include "../config.h"
 #include "../hostlink.h"
@@ -62,6 +63,19 @@ constexpr float kPointerSmooth = 0.35f;  // EMA weight of the new sample
 constexpr uint32_t kPointerSendUs = 10000;
 constexpr uint32_t kTapFreezeMs = 150;
 
+// ---- waking from sleep
+// Wake-on-motion: the sensor's accelerometer alone, in its low-power mode, toggles INT1 when the
+// change between two samples passes the threshold on any axis. 21 Hz (58 % duty) notices a hand
+// within ~50 ms; the threshold is low, because a knock that wakes it costs well under a second
+// awake (motionSettled sends it back), while a lift that doesn't wake it is the puck failing.
+constexpr uint8_t kWakeMg = 50;
+constexpr uint8_t kWakeBlankSamples = 8;   // ~0.4 s ignored after arming (its own start-up)
+// Settled (a knock, not a hand) through the start-up seed, which runs ~0.4-0.9 s after the motion
+// that woke it: a hand picking it up is still moving it then, or has tilted it.
+constexpr float kSettledGyroVar = 2.0f;    // total variance over three axes, (°/s)² (~0.8 °/s each)
+constexpr float kSettledAccelG = 0.04f;    // per-axis peak to peak
+constexpr float kSettledCos = 0.94f;       // within 20° of screen-up
+
 SensorQMI8658 s_imu;
 bool s_ok = false;
 InputMode s_mode = InputMode::Ui;
@@ -98,6 +112,14 @@ uint32_t s_activeQuietSince = 0;
 float s_yawF = 0, s_pitchF = 0;
 float s_ptrDx = 0, s_ptrDy = 0;
 uint32_t s_ptrLastSend = 0;
+
+// what the start-up seed saw (for motionSettled)
+struct Seed {
+  int n = 0;
+  float gyroVar = 0;
+  float accelSpread = 0;
+  float upCos = 0;
+} s_seed;
 
 inline float sqr(float v) { return v * v; }
 inline float soft(float v, float dead) { return v > dead ? v - dead : (v < -dead ? v + dead : 0); }
@@ -266,6 +288,44 @@ void updateActivity(const float w[3], float amag, uint32_t now) {
   }
 }
 
+// Held up, a dial that turns with the hand: which way down is on the screen. Turning the puck like
+// a steering wheel moves it, and so does rolling the wrist with it tipped in the palm, the two ways
+// a hand turns something it's holding; tipping it toward the face or swinging the arm doesn't. The
+// up vector is carried along by the gyro (no lag) and pulled toward the accelerometer's (no drift,
+// and always back to where it was).
+std::atomic<float> s_dialDeg{0};
+std::atomic<bool> s_dialValid{false};
+float s_dialUp[3] = {0, 0, kScreenUpZ};
+bool s_dialSeeded = false;
+constexpr float kDialPull = 0.02f;        // per sample toward the accelerometer (~0.15 s at ~333 Hz)
+constexpr float kDialMinPlane = 0.3f;     // "down" must lean into the screen's plane this much (~17°) to have a direction
+
+void updateDial(const float a[3], const float w[3], float amag, float dt) {
+  if (!s_dialSeeded) {
+    if (amag < 0.5f) return;
+    for (int i = 0; i < 3; i++) s_dialUp[i] = a[i] / amag;
+    s_dialSeeded = true;
+  }
+  // A vector fixed in the room, seen from the turning puck: u -= (w x u) dt
+  const float k = dt * (float)M_PI / 180.0f;
+  const float wx = w[0] * k, wy = w[1] * k, wz = w[2] * k;
+  float u[3] = {s_dialUp[0], s_dialUp[1], s_dialUp[2]};
+  const float c[3] = {wy * u[2] - wz * u[1], wz * u[0] - wx * u[2], wx * u[1] - wy * u[0]};
+  for (int i = 0; i < 3; i++) u[i] -= c[i];
+  if (amag > 0.5f) {
+    const float pull = fabsf(amag - 1.0f) < 0.15f ? kDialPull : kDialPull / 5;  // trust a busy accelerometer less
+    for (int i = 0; i < 3; i++) u[i] += pull * (a[i] / amag - u[i]);
+  }
+  const float n = sqrtf(sqr(u[0]) + sqr(u[1]) + sqr(u[2]));
+  if (n < 0.1f) return;
+  for (int i = 0; i < 3; i++) s_dialUp[i] = u[i] / n;
+  const float plane = sqrtf(sqr(s_dialUp[0]) + sqr(s_dialUp[1]));
+  s_dialValid = plane > kDialMinPlane;
+  // Turning the puck by +φ about z (counter-clockwise) turns "up" by -φ on the screen; a Turn is
+  // TURN_SIGN·φ. So in Turn's sense (clockwise positive), the dial is -TURN_SIGN·angle(up).
+  if (s_dialValid.load()) s_dialDeg = -TURN_SIGN * atan2f(s_dialUp[1], s_dialUp[0]) * 180.0f / (float)M_PI;
+}
+
 // Held up and aimed at the screen: the hand's yaw moves the pointer sideways, its pitch up/down.
 // u: up (gravity reaction) in device axes. f: where the puck points, out of its back (-z when the
 // screen faces the user). r = f x u points to the user's right. Yaw is rotation about u, pitch
@@ -305,6 +365,14 @@ void updatePointer(const float a[3], const float w[3], float amag, float dt, uin
 
 }  // namespace
 
+// The sensor as the input task reads it: both sensors on, ~450 Hz (call with the bus locked)
+static void configureImu() {
+  s_imu.configAccelerometer(SensorQMI8658::ACC_RANGE_4G, SensorQMI8658::ACC_ODR_500Hz, SensorQMI8658::LPF_MODE_0);
+  s_imu.configGyroscope(SensorQMI8658::GYR_RANGE_1024DPS, SensorQMI8658::GYR_ODR_448_4Hz, SensorQMI8658::LPF_MODE_2);
+  s_imu.enableAccelerometer();
+  s_imu.enableGyroscope();
+}
+
 bool motionBegin() {
   {
     I2cGuard lock;
@@ -313,10 +381,7 @@ bool motionBegin() {
       s_ok = false;
       return false;
     }
-    s_imu.configAccelerometer(SensorQMI8658::ACC_RANGE_4G, SensorQMI8658::ACC_ODR_500Hz, SensorQMI8658::LPF_MODE_0);
-    s_imu.configGyroscope(SensorQMI8658::GYR_RANGE_1024DPS, SensorQMI8658::GYR_ODR_448_4Hz, SensorQMI8658::LPF_MODE_2);
-    s_imu.enableAccelerometer();
-    s_imu.enableGyroscope();
+    configureImu();
   }
   s_ok = true;
   delay(60);  // first samples after enabling are settling
@@ -324,16 +389,24 @@ bool motionBegin() {
   // Seed the gyro bias from a short still average (the puck usually boots lying on a desk). If
   // it's being handled, start from zero and let the running estimate catch up.
   float sum[3] = {0, 0, 0}, sumSq = 0, a[3], w[3];
+  float aMin[3] = {9, 9, 9}, aMax[3] = {-9, -9, -9}, aSum[3] = {0, 0, 0};
   int n = 0;
   for (int i = 0; i < 120; i++) {
     if (readImu(a, w)) {
       for (int k = 0; k < 3; k++) sum[k] += w[k];
       sumSq += sqr(w[0]) + sqr(w[1]) + sqr(w[2]);
       n++;
-      for (int k = 0; k < 3; k++) s_aLp[k] = a[k];
+      for (int k = 0; k < 3; k++) {
+        s_aLp[k] = a[k];
+        aSum[k] += a[k];
+        aMin[k] = fminf(aMin[k], a[k]);
+        aMax[k] = fmaxf(aMax[k], a[k]);
+      }
     }
     delay(3);
   }
+  s_seed = Seed();
+  s_seed.n = n;
   if (n > 20) {
     const float mean[3] = {sum[0] / n, sum[1] / n, sum[2] / n};
     const float var = sumSq / n - (sqr(mean[0]) + sqr(mean[1]) + sqr(mean[2]));
@@ -342,9 +415,58 @@ bool motionBegin() {
       for (int k = 0; k < 3; k++) s_bias[k] = mean[k];
       s_biasLearned = true;
     }
+    s_seed.gyroVar = var;
+    const float am[3] = {aSum[0] / n, aSum[1] / n, aSum[2] / n};
+    const float amag = sqrtf(sqr(am[0]) + sqr(am[1]) + sqr(am[2]));
+    s_seed.upCos = amag > 0.5f ? kScreenUpZ * am[2] / amag : 0;
+    for (int k = 0; k < 3; k++) s_seed.accelSpread = fmaxf(s_seed.accelSpread, aMax[k] - aMin[k]);
   }
   s_lastUs = micros();
   return true;
+}
+
+bool motionSettled() {
+  return s_ok && s_seed.n > 20 && s_seed.gyroVar < kSettledGyroVar && s_seed.accelSpread < kSettledAccelG &&
+         s_seed.upCos > kSettledCos;
+}
+
+int motionSettledDiag(char* buf, size_t len) {
+  return snprintf(buf, len, "n=%d gvar=%.2f aspread=%.3f up=%.2f", s_seed.n, (double)s_seed.gyroVar,
+                  (double)s_seed.accelSpread, (double)s_seed.upCos);
+}
+
+bool motionArmWake() {
+  if (!s_ok) return false;
+  const gpio_num_t pin = (gpio_num_t)PIN_IMU_INT;
+  gpio_reset_pin(pin);
+  gpio_set_direction(pin, GPIO_MODE_INPUT);
+  I2cGuard lock;
+  // The line must follow the sensor both ways: an undriven pin is pulled to the opposite level
+  // each time, so a wrong pin, or a sensor that ignores the command, fails here rather than
+  // leaving the puck asleep with nothing to wake it. The blanking time covers both reads, so a
+  // hand moving it meanwhile can't toggle the line under them.
+  auto armWith = [&](int initial, gpio_pull_mode_t pull) {
+    gpio_set_pull_mode(pin, pull);
+    if (s_imu.configWakeOnMotion(kWakeMg, SensorQMI8658::ACC_ODR_LOWPOWER_21Hz, SensorQMI8658::INTERRUPT_PIN_1,
+                                 (uint8_t)initial, kWakeBlankSamples) != 0)
+      return -1;
+    delay(2);
+    return gpio_get_level(pin);
+  };
+  const int low = armWith(0, GPIO_PULLUP_ONLY);
+  // Last: idle high, so a move pulls it low. BOOT is active low too, so one "any low" wake covers both
+  const int high = low == 0 ? armWith(1, GPIO_PULLDOWN_ONLY) : -2;
+  gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY);
+  if (low == 0 && high == 1) return true;
+
+  if (low == -1 || high == -1) hal::logLine("[sleep] the motion sensor refused wake-on-motion: no deep sleep");
+  else
+    hal::logLine("[sleep] GPIO%d doesn't follow the motion sensor's INT1 (%d, %d): no deep sleep", PIN_IMU_INT, low, high);
+  // Back as it was: a reset takes it out of wake-on-motion
+  s_imu.reset();
+  configureImu();
+  s_lastUs = micros();
+  return false;
 }
 
 void motionModeChanged(InputMode mode) {
@@ -370,10 +492,17 @@ void motionPoll(uint32_t now) {
   updateShake(amag, now);
   updateActivity(wc, amag, now);
   updatePointer(a, wc, amag, dt, now);
+  updateDial(a, wc, amag, dt);
 }
 
 float motionHeading() { return s_heading.load(); }
 bool motionLifted() { return s_lifted.load(); }
+
+bool motionHeldDial(float* deg) {
+  if (!s_ok || !s_lifted.load() || !s_dialValid.load()) return false;
+  *deg = s_dialDeg.load();
+  return true;
+}
 
 int motionDiag(char* buf, size_t len) {
   if (!s_ok) return snprintf(buf, len, "imu=0");

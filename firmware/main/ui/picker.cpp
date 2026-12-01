@@ -1,6 +1,12 @@
 // The picker: the side button brings it up over any face. Turn through the faces (one every 24°,
 // stopping at the ends) or drag a finger across them, tap or press the button to open one, hold
 // to back out.
+//
+// Held in the hand it can't be spun on its own axis, so there it goes by the twist of the wrist
+// instead (hal::heldDial: which way down is on the screen): twist it and back for one face, keep it
+// twisted to carry on. A thumb gets some slack too: a short flick moves one face, and a press
+// that slid a little or lasted a little long still opens.
+#include <math.h>
 #include "ui_common.h"
 
 namespace ui {
@@ -8,6 +14,19 @@ namespace picker {
 
 static constexpr float STEP_DEG = 24.0f;
 static constexpr int STEP_PX = 70;  // a finger dragged this far moves one face
+
+// Held: a joystick, not a dial (a wrist only twists so far, and there are eight faces)
+static constexpr float TWIST_STEP_DEG = 16.0f;  // twisted this far from where it rests: one face
+static constexpr float TWIST_REST_DEG = 7.0f;   // back within this: ready for the next
+static constexpr uint32_t TWIST_REPEAT_FIRST_MS = 550;  // kept twisted: on to the next after this...
+static constexpr uint32_t TWIST_REPEAT_MS = 300;        // ...and then every this
+static constexpr uint32_t TWIST_SETTLE_MS = 250;        // picked up, or a finger just left the glass: where it rests then is the middle
+
+// A thumb on a held puck: a press that slid up to this far, and lasted up to this long (counted to
+// when the lift is noticed, ~250 ms late), still opens. A Tap needs under 14 px and 450 ms.
+static constexpr int LOOSE_TAP_PX = 30;
+static constexpr uint32_t LOOSE_TAP_MS = 700;
+static constexpr uint32_t LOOSE_TAP_WAIT_MS = 40;  // a real Tap follows the TouchUp at once: let it win
 
 static lv_obj_t* s_box;
 static lv_obj_t* s_dots;
@@ -21,6 +40,23 @@ static bool s_open = false;
 static uint32_t s_lastInput = 0;
 static Detents s_det;
 static int16_t s_dragX = 0, s_dragY = 0;  // where the finger was when it last moved the choice
+
+// the finger now on the glass
+static bool s_touching = false;
+static bool s_touchStepped = false;       // it moved the choice (a drag): lifting it doesn't open
+static int16_t s_downX = 0, s_downY = 0;
+static int s_touchFar2 = 0;               // furthest it got from where it went down (px²)
+static uint32_t s_downAt = 0;
+static uint32_t s_looseTapAt = 0;         // a press that wasn't quite a Tap ended here (0 = none)
+
+// twisting it, held
+static bool s_twistOn = false;            // have a resting angle
+static float s_twistRest = 0;
+static int s_twistDir = 0;                // twisted past a step that way (0 = back at rest)
+static uint32_t s_twistAt = 0;            // when it last stepped
+static int s_twistRepeats = 0;
+static uint32_t s_twistSettleAt = 0;
+static bool s_hintHeld = false;
 
 // glyph parts that need to outlive the call that drew them
 static Spark s_spark;
@@ -37,6 +73,7 @@ void create() {
   s_name = label(s_box, &nunito_40, COL_WHITE, "");
   at(s_name, CX, 326);
   s_hint = hintLabel(s_box, "Turn or swipe \xC2\xB7 Tap: open", 380);
+  s_hintHeld = false;
   hide(s_box, true);
 }
 
@@ -83,6 +120,10 @@ void open() {
   s_det.reset();
   s_open = true;
   s_lastInput = lv_tick_get();
+  s_touching = false;
+  s_looseTapAt = 0;
+  s_twistOn = false;
+  s_twistSettleAt = s_lastInput + TWIST_SETTLE_MS;
   hal::setInputMode(InputMode::Ui);
   render(0);
   fadeIn(s_box, 150);
@@ -108,38 +149,73 @@ static bool step(int n) {
   return true;
 }
 
+static void choose() {
+  FaceId f = s_items[s_sel];
+  hal::beep(Tone::Select);
+  s_open = false;
+  s_looseTapAt = 0;
+  fadeOut(s_box, 140);
+  pickerChose(f);
+}
+
+static void noteTouchAt(int16_t x, int16_t y) {
+  const int dx = x - s_downX, dy = y - s_downY;
+  if (dx * dx + dy * dy > s_touchFar2) s_touchFar2 = dx * dx + dy * dy;
+}
+
 void input(const InputEvent& e) {
   s_lastInput = lv_tick_get();
   switch (e.type) {
     case Ev::Turn: {
+      // Held, the twist does this (tick): a hand's own wobble mustn't move it as well
+      if (hal::lifted()) {
+        s_det.reset();
+        break;
+      }
       int n = s_det.feed(e.value, STEP_DEG);
       if (n && !step(n)) s_det.reset();  // at an end: it stops, it doesn't wind up
       break;
     }
     case Ev::TouchDown:
-      s_dragX = e.x;
-      s_dragY = e.y;
+      s_dragX = s_downX = e.x;
+      s_dragY = s_downY = e.y;
+      s_touching = true;
+      s_touchStepped = false;
+      s_touchFar2 = 0;
+      s_downAt = e.ms;
+      s_looseTapAt = 0;
       break;
     case Ev::TouchMove: {
+      noteTouchAt(e.x, e.y);
       // A finger dragged across: left or up is the next face, right or down the one before
       // (whichever way it moved most). A drag never counts as a tap, so nothing opens.
       const int dx = e.x - s_dragX, dy = e.y - s_dragY;
       const int d = abs(dx) >= abs(dy) ? -dx : -dy;
       if (abs(d) < STEP_PX) break;
       step(d > 0 ? 1 : -1);
+      s_touchStepped = true;
       s_dragX = e.x;
       s_dragY = e.y;
       break;
     }
-    case Ev::Tap:
-    case Ev::Button: {
-      FaceId f = s_items[s_sel];
-      hal::beep(Tone::Select);
-      s_open = false;
-      fadeOut(s_box, 140);
-      pickerChose(f);
+    case Ev::TouchUp:
+      noteTouchAt(e.x, e.y);
+      s_touching = false;
+      s_twistOn = false;  // the press tipped it a little: start the twist afresh
+      s_twistSettleAt = lv_tick_get() + TWIST_SETTLE_MS;
+      // Not a drag, and close enough to a tap: open, unless a real Tap is right behind (tick)
+      if (!s_touchStepped && s_touchFar2 <= LOOSE_TAP_PX * LOOSE_TAP_PX && e.ms - s_downAt <= LOOSE_TAP_MS)
+        s_looseTapAt = lv_tick_get() | 1;
       break;
-    }
+    case Ev::Swipe:
+      // A flick too short or quick to drag a whole step still moves one (the same way as a drag)
+      s_looseTapAt = 0;
+      if (!s_touchStepped) step(e.dir == 'l' || e.dir == 'u' ? 1 : -1);
+      break;
+    case Ev::Tap:
+    case Ev::Button:
+      choose();
+      break;
     case Ev::LongPress:  // (holding the button is power off: ui.cpp sends that there first)
       close();
       break;
@@ -148,8 +224,64 @@ void input(const InputEvent& e) {
   }
 }
 
+static float wrap180(float d) {
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+
+// Held up: twist it past a step and back for one face; keep it twisted and it carries on. The
+// middle is wherever it rests when picked up or after a finger leaves the glass (pressing tips it),
+// and follows a hand that slowly drifts.
+static void twistTick(uint32_t now) {
+  float a;
+  if (!hal::heldDial(&a) || s_touching) {
+    s_twistOn = false;
+    s_twistSettleAt = now + TWIST_SETTLE_MS;
+    return;
+  }
+  if (!s_twistOn || (int32_t)(now - s_twistSettleAt) < 0) {
+    s_twistRest = a;
+    s_twistDir = 0;
+    s_twistOn = (int32_t)(now - s_twistSettleAt) >= 0;
+    return;
+  }
+  const float d = wrap180(a - s_twistRest) * (g_model.flip ? -1.0f : 1.0f) * g_model.sens;
+  if (fabsf(d) < TWIST_REST_DEG) {
+    s_twistDir = 0;
+    s_twistRest += 0.02f * wrap180(a - s_twistRest);
+    return;
+  }
+  const int dir = d >= TWIST_STEP_DEG ? 1 : d <= -TWIST_STEP_DEG ? -1 : 0;
+  if (!dir) return;  // between rest and a step
+  if (dir != s_twistDir) {
+    s_twistDir = dir;
+    s_twistAt = now;
+    s_twistRepeats = 0;
+  } else if (now - s_twistAt >= (s_twistRepeats ? TWIST_REPEAT_MS : TWIST_REPEAT_FIRST_MS)) {
+    s_twistAt = now;
+    s_twistRepeats++;
+  } else {
+    return;
+  }
+  s_lastInput = now;
+  step(dir);  // at an end it just stops there
+}
+
 void tick(uint32_t now) {
-  if (s_open && (int32_t)(now - s_lastInput) > 8000) close();
+  if (!s_open) return;
+  // The hint says what works the way it's being held
+  const bool held = hal::lifted();
+  if (held != s_hintHeld) {
+    s_hintHeld = held;
+    setText(s_hint, held ? "Twist or swipe \xC2\xB7 Tap: open" : "Turn or swipe \xC2\xB7 Tap: open");
+  }
+  if (s_looseTapAt && now - s_looseTapAt >= LOOSE_TAP_WAIT_MS) {
+    choose();
+    return;
+  }
+  twistTick(now);
+  if ((int32_t)(now - s_lastInput) > 8000) close();
 }
 
 // ---------------------------------------------------------------- glyphs

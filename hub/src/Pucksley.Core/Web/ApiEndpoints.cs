@@ -553,6 +553,8 @@ public static partial class ApiEndpoints
         ["directMode"] = s?.DirectMode,
         ["mediaSource"] = s is null ? null : pucks.SourceFor(s)?.Name,
         ["lastSeen"] = (s is not null ? DateTimeOffset.UtcNow : r.LastSeen).ToString("O"),
+        // Not connected because it went to sleep (picking it up wakes it), not because it's lost
+        ["asleep"] = s is null && r.SleptAt is not null,
     };
 
     static JsonObject PluginSummary(PluginHost h, PluginManager plugins) => new()
