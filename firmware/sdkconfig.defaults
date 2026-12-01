@@ -52,3 +52,12 @@ CONFIG_LV_CONF_SKIP=n
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
 CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
 CONFIG_ESP_WIFI_RX_BA_WIN=20
+
+# Deep sleep (main/hal/sleep.cpp): waking is a restart, so the start-up is kept short. The app image
+# was checked when it first booted; the bootloader's log goes to UART0, which nothing reads, at
+# 115200 baud; the PSRAM self-test costs a noticeable slice of a second; and DHCP asks for the
+# address it had (one round trip) instead of starting over
+CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+# CONFIG_SPIRAM_MEMTEST is not set
+CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y

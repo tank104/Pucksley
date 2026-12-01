@@ -43,6 +43,16 @@ bool charging();
 bool usbPowered();
 void powerOff();                        // AXP2101 shutdown (does nothing useful on USB power)
 
+// ---- deep sleep: Wi-Fi, the screen, touch and sound off, the CPU stopped, and only the motion
+// sensor awake (a few tens of µA) to wake the puck when it's picked up. Waking is a restart.
+enum class WakeReason : uint8_t { PowerOn, Motion, Button, Other };
+WakeReason wakeReason();                // why this start happened
+// Stops reading the sensors and sets the motion sensor to wake the puck when it's moved, after
+// checking its interrupt line really reaches the chip. False: it can't (the sensors carry on as
+// before), so the puck must stay awake. After true, call deepSleep() (the sensors are no longer read).
+bool armWakeOnMotion();
+[[noreturn]] void deepSleep();          // sound, touch and the screen off, then sleep until moved or BOOT is pressed
+
 // ---- sound (ES8311 + speaker amp); non-blocking, plays from a small audio task
 void beep(Tone t);
 void setSoundEnabled(bool on);

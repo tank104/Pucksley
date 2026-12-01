@@ -4,6 +4,7 @@
 #include "../platform.h"
 #include <nvs.h>
 #include <nvs_flash.h>
+#include <stddef.h>
 #include <string.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -30,9 +31,11 @@ struct CfgBlob {
   uint8_t lift;
   uint8_t pad;
   char name[32];
+  uint16_t sleepSec;  // from version 3; a version 2 blob ends just before it
 };
 
-constexpr uint8_t kCfgVersion = 2;
+constexpr uint8_t kCfgVersion = 3;
+constexpr size_t kCfgV2Size = offsetof(CfgBlob, sleepSec);
 constexpr uint32_t kCfgSaveDelayMs = 2000;
 
 nvs_handle_t s_nvs = 0;
@@ -75,6 +78,7 @@ void saveCfg() {
   b.micGain = (uint8_t)g_model.micGain;
   b.lift = g_model.lift;
   model_copy(b.name, sizeof b.name, g_model.puckName);
+  b.sleepSec = (uint16_t)g_model.sleepSec;
   Lock l;
   if (!s_open) return;
   nvs_set_blob(s_nvs, "cfg", &b, sizeof b);
@@ -144,7 +148,9 @@ void storeLoadCfg() {
   {
     Lock l;
     size_t n = sizeof b;
-    ok = s_open && nvs_get_blob(s_nvs, "cfg", &b, &n) == ESP_OK && n == sizeof b && b.version == kCfgVersion;
+    ok = s_open && nvs_get_blob(s_nvs, "cfg", &b, &n) == ESP_OK &&
+         ((n == sizeof b && b.version == kCfgVersion) || (n == kCfgV2Size && b.version == 2));
+    if (ok && b.version == 2) b.sleepSec = (uint16_t)g_model.sleepSec;  // saved before sleep existed
   }
   if (ok) {
     g_model.bright = b.bright < 10 ? 10 : b.bright > 100 ? 100 : b.bright;
@@ -157,6 +163,7 @@ void storeLoadCfg() {
     g_model.micGain = b.micGain > 37 ? 30 : b.micGain;
     g_model.lift = b.lift;
     model_copy(g_model.puckName, sizeof g_model.puckName, b.name);
+    g_model.sleepSec = b.sleepSec;
   }
   applyCfgToHal();
   model_mark(D_CFG);
@@ -169,6 +176,12 @@ void storePoll() {
     s_cfgDirtyAt = 0;
     saveCfg();
   }
+}
+
+void storeFlush() {
+  if (!s_cfgDirtyAt) return;
+  s_cfgDirtyAt = 0;
+  saveCfg();
 }
 
 }  // namespace detail

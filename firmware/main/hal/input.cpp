@@ -24,12 +24,23 @@ std::atomic<bool> s_wakePosted{false};  // a Wake is out and the display hasn't 
 std::atomic<InputMode> s_mode{InputMode::Ui};
 std::atomic<float> s_sensitivity{1.0f};
 std::atomic<bool> s_flip{false};
+std::atomic<bool> s_pauseWanted{false};
+std::atomic<bool> s_paused{false};
+TaskHandle_t s_inputTask = nullptr;
 
 void inputTask(void*) {
   InputMode lastMode = s_mode.load();
   uint32_t nextUs = micros();
   uint32_t lastTouchMs = 0, lastButtonsMs = 0;
   for (;;) {
+    if (s_pauseWanted.load()) {
+      // Getting ready to sleep: hands off the sensors while the motion sensor is reconfigured
+      s_paused = true;
+      vTaskDelay(pdMS_TO_TICKS(10));
+      nextUs = micros();
+      continue;
+    }
+    s_paused = false;
     const uint32_t nowUs = micros();
     const uint32_t nowMs = millis();
 
@@ -119,7 +130,15 @@ float turnScale() { return s_sensitivity.load() * (s_flip.load() ? -1.0f : 1.0f)
 void startInputTask() {
   // Core 0, beside the Bluetooth host; the main loop (LVGL) has core 1 to itself. The stack has
   // room for hostlink's send* calls, which run here in trackpad mode.
-  xTaskCreatePinnedToCore(inputTask, "input", 8192, nullptr, 5, nullptr, 0);
+  xTaskCreatePinnedToCore(inputTask, "input", 8192, nullptr, 5, &s_inputTask, 0);
+}
+
+void inputPause(bool paused) {
+  s_pauseWanted = paused;
+  if (!s_inputTask) return;
+  // A round of the task is a few ms (an I2C stall can stretch one): wait until it's parked
+  for (int i = 0; i < 100 && s_paused.load() != paused; i++) vTaskDelay(pdMS_TO_TICKS(2));
+  if (!paused) s_lastActivity = millis();
 }
 
 // Called by display.cpp's public setDisplayOn (hal.cpp)

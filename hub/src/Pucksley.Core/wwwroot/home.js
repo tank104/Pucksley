@@ -110,7 +110,9 @@ function buildSteps(s, usbPorts) {
       ? `${connected[0].name} is connected over ${(connected[0].transports || []).map((t) => (t === 'usb' ? 'USB' : 'Wi-Fi')).join(' and ') || 'the network'}.`
       : `${plural(connected.length, 'puck')} connected: ${connected.map((p) => p.name).join(', ')}.`;
   } else if (known.length) {
-    puckDetail = `${known[0].name} is offline (last seen ${fmtAgo(known[0].lastSeen)}). Is it switched on and in Wi-Fi range?`;
+    puckDetail = known[0].asleep
+      ? `${known[0].name} is asleep (since ${fmtAgo(known[0].lastSeen)}). Pick it up and it wakes in a second or two.`
+      : `${known[0].name} is offline (last seen ${fmtAgo(known[0].lastSeen)}). Is it switched on and in Wi-Fi range?`;
   } else if ((s.pending || []).length) {
     puckDetail = 'A puck is waiting for you to approve it (see above).';
   } else {
@@ -330,5 +332,5 @@ function detailText(d) {
 }
 
 function puckSignature(s) {
-  return JSON.stringify([(s.pucks || []).map((p) => [p.id, p.name, p.room, p.connected, p.voice, p.rssi, p.battery, p.charging, p.lastSeen && !p.connected ? p.lastSeen : '']), (s.pending || []).length]);
+  return JSON.stringify([(s.pucks || []).map((p) => [p.id, p.name, p.room, p.connected, p.voice, p.rssi, p.battery, p.charging, p.lastSeen && !p.connected ? p.lastSeen : '', !!p.asleep]), (s.pending || []).length]);
 }

@@ -41,6 +41,7 @@ Kitchen Sonos, the heating, a lamp, and a timer. The rest are drawn by the firmw
 | **Timer** face | Timers you set by voice count down here; turn and tap to set one by hand. |
 | Something drastic ("shut down the PC") | The puck asks first: turn for Yes or No, then tap. |
 | **Side button** | Picks a face (Assistant, Home, Controls, Timer, Status, and three toys). Hold it to power off. |
+| Leave it alone on battery | After 5 minutes unused it sleeps: Wi-Fi, screen and sound off, only the motion sensor awake. Pick it up (or press BOOT) and it's back in a second or two, listening if *Lift to talk* is on. A knock on the desk doesn't wake it for long. It stays awake while a timer runs, and never sleeps on USB power. *Sleep after* in the puck's settings. |
 
 Things to try: *"What's the weather doing this afternoon?"*, *"Play Massive Attack in the kitchen."*, *"Turn
 the lounge down a bit."*, *"Group the kitchen with the study."*, *"Set a timer for pasta, ten minutes."*,

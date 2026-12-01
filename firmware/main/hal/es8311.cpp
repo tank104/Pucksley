@@ -80,5 +80,26 @@ void es8311SetVolume(uint8_t reg32) {
   writeReg(0x32, reg32);
 }
 
+// Standby, as Espressif's driver suspends it (esp_codec_dev es8311_suspend): DAC muted, the analog
+// side and the clocks off, VMID down
+void es8311Suspend() {
+  I2cGuard lock;
+  writeReg(0x32, 0x00);  // DAC volume to -95.5 dB
+  writeReg(0x17, 0x00);  // ADC volume
+  writeReg(0x0E, 0xFF);  // PGA and ADC modulator off
+  writeReg(0x12, 0x02);  // DAC off
+  writeReg(0x14, 0x00);  // no mic input
+  writeReg(0x0D, 0xFA);  // analog circuits off
+  writeReg(0x15, 0x00);
+  writeReg(0x02, 0x10);
+  writeReg(0x00, 0x00);
+  writeReg(0x00, 0x1F);  // held in reset
+  writeReg(0x01, 0x30);
+  writeReg(0x01, 0x00);  // clocks off
+  writeReg(0x45, 0x00);
+  writeReg(0x0D, 0xFC);  // everything off, VMID too
+  writeReg(0x02, 0x00);
+}
+
 }  // namespace detail
 }  // namespace hal

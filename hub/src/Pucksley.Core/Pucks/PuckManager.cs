@@ -234,8 +234,21 @@ public sealed partial class PuckManager : IAsyncDisposable
             ["name"] = r.DisplayName, ["token"] = token,
         });
         _log.LogInformation("{Puck} connected over {Kind} ({Where})", session.Name, c.Kind, c.Description);
+        if (r.SleptAt is not null) UpdateRecord(session.Id, x => x.SleptAt = null, resendConfig: false);
         SendInitialState(session, c);
         StatusChanged();
+    }
+
+    /// <summary>
+    /// The puck is going to sleep (on battery and unused): Wi-Fi off until someone picks it up.
+    /// The page shows it asleep rather than lost; its link closes now rather than timing out.
+    /// </summary>
+    internal void OnSleep(PuckSession s)
+    {
+        _log.LogInformation("{Puck} went to sleep; it wakes when it's picked up", s.Name);
+        var now = DateTimeOffset.UtcNow;
+        UpdateRecord(s.Id, r => { r.SleptAt = now; r.LastSeen = now; }, resendConfig: false);
+        foreach (var c in s.Connections) c.Close("asleep");
     }
 
     /// <summary>Someone approved a waiting puck in the web page.</summary>
@@ -367,6 +380,7 @@ public sealed partial class PuckManager : IAsyncDisposable
             ["sound"] = r.Sounds,
             ["dim"] = Math.Max(0, r.DimSeconds),
             ["off"] = Math.Max(0, r.OffSeconds),
+            ["sleep"] = Math.Clamp(r.SleepMinutes, 0, 1000) * 60,
             ["sens"] = Math.Clamp(r.TurnSensitivity, 0.25, 4),
             ["flip"] = r.FlipTurn,
             ["spk"] = Math.Clamp(r.SpeakerVolume, 0, 100),

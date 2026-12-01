@@ -120,7 +120,7 @@ hub   {"t":"fv","a":"end"}                          no more frames: the puck pla
 | Message | Dir | Fields | Meaning |
 |---|---|---|---|
 | `time` | H→P | `epoch` (unix s, UTC), `tz` (minutes east of UTC), `tzp` (the zone as a POSIX TZ rule, e.g. `NZST-12NZDT,M9.5.0,M4.1.0/3`) | After welcome and every 10 min. The puck sets its own clock and zone from it, so it keeps local time (daylight saving included) with no hub. |
-| `cfg` | H→P | any of `bright` 10–100, `sound` bool, `dim` s, `off` s (0 = never), `sens` 0.25–4, `flip` bool, `spk` 0–100 speaker volume, `mic` 0–37 mic gain dB, `lift` bool (lift to talk), `barge` bool (talking over the puck while it speaks interrupts it), `name` str | Device settings. Partial updates allowed. |
+| `cfg` | H→P | any of `bright` 10–100, `sound` bool, `dim` s, `off` s (0 = never), `sleep` s (on battery, unused this long: deep sleep until picked up; 0 = never), `sens` 0.25–4, `flip` bool, `spk` 0–100 speaker volume, `mic` 0–37 mic gain dB, `lift` bool (lift to talk), `barge` bool (talking over the puck while it speaks interrupts it), `name` str | Device settings. Partial updates allowed. |
 | `state` | H→P | any of `title`, `artist`, `src` (room/app), `play` bool, `vol` 0–100, `mute` bool | Now playing, for the home face. Partial updates allowed. |
 | `notify` | H→P | `text` (≤ 120), `kind`: `info`/`ai`/`alert`, `chime` bool | A banner for ~4 s (timer done, reminder, …). |
 | `face` | H→P | `f` face id | Show a face. |
@@ -128,6 +128,7 @@ hub   {"t":"fv","a":"end"}                          no more frames: the puck pla
 | `bat` | P→H | `p` 0–100 (-1 = none), `chg`, `usb`, `mv` | On change and every 60 s. |
 | `net` | P→H | `ip`, `rssi`, `ssid` | After joining Wi-Fi and every 60 s. |
 | `spkvol` | P→H | `v` 0–100 | The puck's own speaker volume was changed on the puck (throttled). |
+| `sleep` | P→H | | The puck is going to deep sleep (on battery, unused for `cfg.sleep`): it closes the link and turns Wi-Fi off until it's picked up, then reconnects as usual. The hub closes the link at once and shows the puck as asleep rather than offline. |
 | `log` | P→H | `m` | Debug text for the hub's log. |
 | `diag` | both | `m` (P→H) | `{"t":"diag"}` asks the puck for one line of board state. |
 

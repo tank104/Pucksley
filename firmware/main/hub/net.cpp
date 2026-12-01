@@ -10,7 +10,9 @@
 #include <ctype.h>
 #include <string.h>
 #include <driver/usb_serial_jtag.h>
+#include <esp_attr.h>
 #include <esp_event.h>
+#include <esp_system.h>
 #include <esp_mac.h>
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
@@ -74,6 +76,37 @@ std::atomic<bool> s_reconfigure{false};
 std::atomic<bool> s_openPortal{false};
 std::atomic<bool> s_closePortal{false};
 std::atomic<bool> s_portalOpen{false};
+std::atomic<bool> s_sleepWanted{false};
+std::atomic<bool> s_sleepDone{false};
+
+// Where it was last connected, kept through deep sleep (RTC memory; cleared at power-on): waking
+// rejoins the same access point on its channel without scanning every channel, and goes straight
+// to the same hub without asking mDNS. Either falls back to the usual way if it doesn't answer.
+struct RtcLink {
+  uint32_t magic;
+  char ssid[33];
+  uint8_t bssid[6];
+  uint8_t channel;    // 0 = not known
+  char hubHost[64];   // "" = not known
+  uint16_t hubPort;
+  char hubPath[32];
+};
+constexpr uint32_t kRtcLinkMagic = 0x50554B31;  // "PUK1"
+RTC_DATA_ATTR RtcLink s_rtcLink;
+bool s_wokeFromSleep = false;   // this start is a wake from deep sleep: the cached AP may be used, once
+bool s_tryCachedHub = false;    // ...and the cached hub, once
+bool s_fastJoin = false;        // this join is the cached one (channel + BSSID)
+bool s_hubCached = false;       // the WebSocket is trying the cached hub
+constexpr uint32_t kFastJoinMs = 5000;
+constexpr uint32_t kCachedHubMs = 4000;
+
+bool rtcLinkValid() { return s_rtcLink.magic == kRtcLinkMagic; }
+
+void rtcLinkInit() {
+  if (rtcLinkValid()) return;
+  memset(&s_rtcLink, 0, sizeof s_rtcLink);
+  s_rtcLink.magic = kRtcLinkMagic;
+}
 
 // USB
 char s_usbLine[LINK_MAX_LINE + 1];
@@ -409,6 +442,21 @@ void hubStep(uint32_t now) {
     size_t n = buildHello(buf, sizeof buf);
     sendWs(buf, n);
     note("{\"t\":\"_ws\",\"s\":\"up\"}");
+    s_hubCached = false;
+    rtcLinkInit();
+    model_copy(s_rtcLink.hubHost, sizeof s_rtcLink.hubHost, s_hubHost);
+    s_rtcLink.hubPort = s_hubPort;
+    model_copy(s_rtcLink.hubPath, sizeof s_rtcLink.hubPath, s_hubPath);
+  }
+  // Woken from sleep and trying where the hub was: if it isn't there now, ask mDNS
+  if (s_hubCached && !s_wsUp.load() && (s_wsFails >= 1 || now - s_wsStartedAt > kCachedHubMs)) {
+    stopWs();
+    s_hubCached = false;
+    s_rtcLink.hubHost[0] = 0;
+    s_hubKnown = false;
+    s_wsStartedAt = 0;
+    s_nextDiscovery = now;
+    return;
   }
   for (int n = s_wsPongs.exchange(0); n > 0; n--) {
     static const char pong[] = "{\"t\":\"pong\"}";
@@ -480,6 +528,16 @@ void startJoin(uint32_t now) {
   wc.sta.pmf_cfg.capable = true;
   wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
   wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  // Woken from sleep: the access point it was on, on its channel (once; any trouble and the next
+  // join scans as usual)
+  s_fastJoin = s_wokeFromSleep && rtcLinkValid() && s_rtcLink.channel && !strcmp(s_rtcLink.ssid, s_ssid);
+  if (s_fastJoin) {
+    wc.sta.scan_method = WIFI_FAST_SCAN;
+    wc.sta.channel = s_rtcLink.channel;
+    memcpy(wc.sta.bssid, s_rtcLink.bssid, sizeof wc.sta.bssid);
+    wc.sta.bssid_set = true;
+  }
+  s_wokeFromSleep = false;
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_wifi_set_config(WIFI_IF_STA, &wc);
   esp_wifi_disconnect();
@@ -511,15 +569,42 @@ void wifiStep(uint32_t now) {
       if (s_gotIp.load()) {
         s_w = W::Online;
         s_joinFails = 0;
+        s_fastJoin = false;
         if (!s_sntpStarted) {
           s_sntpStarted = true;
           esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
           esp_netif_sntp_init(&sntp);
         }
+        // Remember this access point for waking from sleep
+        wifi_ap_record_t ap;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+          rtcLinkInit();
+          model_copy(s_rtcLink.ssid, sizeof s_rtcLink.ssid, s_ssid);
+          memcpy(s_rtcLink.bssid, ap.bssid, sizeof s_rtcLink.bssid);
+          s_rtcLink.channel = ap.primary;
+        }
         s_hubKnown = false;
         s_nextDiscovery = now;
         storeHubUrl(s_hubUrl, sizeof s_hubUrl);
         noteNet("online");
+        // Woken from sleep: straight to the hub it was talking to (hubStep falls back to mDNS)
+        if (s_tryCachedHub && !s_hubUrl[0] && rtcLinkValid() && s_rtcLink.hubHost[0] && s_rtcLink.hubPort) {
+          model_copy(s_hubHost, sizeof s_hubHost, s_rtcLink.hubHost);
+          s_hubPort = s_rtcLink.hubPort;
+          model_copy(s_hubPath, sizeof s_hubPath, s_rtcLink.hubPath[0] ? s_rtcLink.hubPath : HUB_PATH);
+          s_hubKnown = true;
+          s_hubFromMdns = true;
+          s_hubCached = true;
+          noteNet("connecting");
+          startWs();
+        }
+        s_tryCachedHub = false;
+      } else if (s_fastJoin && ((s_lastReason.load() && s_lastReason.load() != WIFI_REASON_ASSOC_LEAVE) ||
+                                now - s_joinStarted > kFastJoinMs)) {
+        // The access point it slept on isn't answering there: forget it and scan as usual
+        s_fastJoin = false;
+        s_rtcLink.channel = 0;
+        startJoin(now);
       } else if (now - s_joinStarted > 20000) {
         s_joinFails++;
         esp_wifi_disconnect();
@@ -678,11 +763,33 @@ void reportSpeakerDone() {
 
 // ---------------------------------------------------------------- the task
 
+// Going to sleep: the "sleep" message out, the WebSocket closed properly (the hub sees it go at
+// once rather than 15 s later), off the network, Wi-Fi off. Then parked: waking restarts.
+[[noreturn]] void sleepNet() {
+  for (int i = 0; i < 5; i++) {
+    drainOutgoing();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  if (s_ws) {
+    if (s_wsUp.load()) esp_websocket_client_close(s_ws, pdMS_TO_TICKS(600));
+    else esp_websocket_client_stop(s_ws);
+    esp_websocket_client_destroy(s_ws);
+    s_ws = nullptr;
+  }
+  if (s_w == W::Portal) portalStop();
+  esp_wifi_disconnect();
+  esp_wifi_stop();
+  s_sleepDone = true;
+  for (;;) vTaskDelay(portMAX_DELAY);
+}
+
 void netTask(void*) {
+  s_wokeFromSleep = s_tryCachedHub = esp_reset_reason() == ESP_RST_DEEPSLEEP;
   wifiInit();
   storeHubUrl(s_hubUrl, sizeof s_hubUrl);
   for (;;) {
     uint32_t now = millis();
+    if (s_sleepWanted.load()) sleepNet();
 
     if (s_openPortal.exchange(false) && s_w != W::Portal) {
       stopWs();
@@ -748,6 +855,11 @@ uint8_t preferredTransport() {
   if (s_welcomedWs.load() && s_wsUp.load()) return TP_WS;
   if (s_welcomedUsb.load()) return TP_USB;
   return TP_NONE;
+}
+
+void netSleep() {
+  s_sleepWanted = true;
+  for (int i = 0; i < 100 && !s_sleepDone.load(); i++) vTaskDelay(pdMS_TO_TICKS(20));
 }
 
 void netReconfigure() { s_reconfigure = true; }
