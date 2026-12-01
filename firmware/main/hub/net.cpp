@@ -71,6 +71,16 @@ bool s_hubFromMdns = false;
 uint32_t s_nextDiscovery = 0;
 uint32_t s_wsStartedAt = 0;
 int s_wsFails = 0;
+uint32_t s_wsUpAt = 0;                  // millis() when the WebSocket last came up
+std::atomic<bool> s_wsSending{false};   // this task is inside a WebSocket send
+
+// How long one send to the hub may wait for the network. esp_websocket_client uses the timeout
+// given to a send as the socket's write timeout too, and a write that times out closes the
+// connection. On weak Wi-Fi a write waits whenever the network stalls (the mic sends 32 KB a
+// second, and the socket buffer holds half a second of it), so a short timeout here turned every
+// stall into a lost link, with "No hub" on the screen. The mic buffer holds 4 s, so waiting loses
+// no audio; the client's own pings get the same 6 s (network_timeout_ms).
+constexpr uint32_t kWsSendMs = 6000;
 
 std::atomic<bool> s_reconfigure{false};
 std::atomic<bool> s_openPortal{false};
@@ -201,7 +211,10 @@ size_t buildHello(char* buf, size_t len) {
 
 bool sendWs(const char* json, size_t len) {
   if (!s_ws || !s_wsUp.load()) return false;
-  return esp_websocket_client_send_text(s_ws, json, (int)len, pdMS_TO_TICKS(1000)) >= 0;
+  s_wsSending = true;
+  bool ok = esp_websocket_client_send_text(s_ws, json, (int)len, pdMS_TO_TICKS(kWsSendMs)) >= 0;
+  s_wsSending = false;
+  return ok;
 }
 
 void sendOn(uint8_t tp, const char* json, size_t len) {
@@ -291,6 +304,18 @@ void speechBytes(const uint8_t* p, size_t n) {
   }
 }
 
+// Why the link to the hub went: the line waits in the log until the hub is back, which then logs it
+void logWsDrop(bool closed, const esp_websocket_event_data_t* d) {
+  uint32_t upS = (millis() - s_wsUpAt) / 1000;
+  int type = d ? (int)d->error_handle.error_type : 0;
+  int err = d ? d->error_handle.esp_transport_sock_errno : 0;
+  const char* why = closed                                   ? "closed"
+                  : type == WEBSOCKET_ERROR_TYPE_PONG_TIMEOUT ? "no answer to pings"
+                  : s_wsSending.load()                        ? "a send stalled"
+                                                              : "network error";
+  hal::logLine("[link] lost the hub after %lus: %s (errno %d), signal %d dBm", (unsigned long)upS, why, err, rssiNow());
+}
+
 enum class Bin : uint8_t { Speech, Frame, Skip };
 Bin s_wsBinary = Bin::Speech;  // what the binary message now arriving is
 
@@ -298,14 +323,19 @@ void onWsEvent(void*, esp_event_base_t, int32_t id, void* event) {
   auto* d = (esp_websocket_event_data_t*)event;
   switch (id) {
     case WEBSOCKET_EVENT_CONNECTED:
+      s_wsUpAt = millis();
       s_wsUp = true;
       s_wsFails = 0;
       s_wsHello = true;
       break;
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
-      if (s_wsUp.exchange(false)) s_wsDropped = true;
-      else s_wsFails++;
+      if (s_wsUp.exchange(false)) {
+        s_wsDropped = true;
+        logWsDrop(id == WEBSOCKET_EVENT_CLOSED, d);
+      } else {
+        s_wsFails++;
+      }
       s_welcomedWs = false;
       break;
     case WEBSOCKET_EVENT_ERROR:
@@ -620,6 +650,7 @@ void wifiStep(uint32_t now) {
       break;
     case W::Online:
       if (!s_gotIp.load()) {
+        hal::logLine("[link] Wi-Fi dropped (reason %d)", s_lastReason.load());
         stopWs();
         s_w = W::Joining;
         s_joinStarted = now;
@@ -718,7 +749,9 @@ void drainOutgoing() {
 void sendMicFrame(const int16_t* pcm, size_t samples) {
   uint8_t dest = preferredTransport();
   if (dest == TP_WS && s_ws && s_wsUp.load()) {
-    esp_websocket_client_send_bin(s_ws, (const char*)pcm, (int)(samples * 2), pdMS_TO_TICKS(500));
+    s_wsSending = true;
+    esp_websocket_client_send_bin(s_ws, (const char*)pcm, (int)(samples * 2), pdMS_TO_TICKS(kWsSendMs));
+    s_wsSending = false;
   } else if (dest == TP_USB) {
     static char line[LINK_MAX_LINE];
     int head = snprintf(line, sizeof line, "{\"t\":\"au\",\"d\":\"");
