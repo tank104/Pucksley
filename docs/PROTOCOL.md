@@ -22,6 +22,9 @@ Both transports carry the same JSON messages. Every message is a JSON object wit
   - Frames are any whole number of samples; the puck sends 20 ms (640 bytes), the hub sends 20–60 ms.
 - Finding the hub: the puck browses mDNS for `_pucksley._tcp` (TXT `path=/puck`, `id=<hub id>`, `v=1`),
   unless a hub URL was set in its Wi-Fi setup page or sent with `hubaddr`.
+  - The puck connects to the first IPv4 address in the answer. So the hub answers on each network
+    it's on with only the address it has there (a machine with Docker, a virtual machine or a VPN
+    has addresses a puck can't reach), and keeps that right as its addresses change.
 
 ### USB serial (setup, and a fallback transport)
 
