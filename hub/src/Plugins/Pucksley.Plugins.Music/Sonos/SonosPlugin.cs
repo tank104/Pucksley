@@ -17,6 +17,7 @@ namespace Pucksley.Plugins.Sonos;
 public sealed partial class SonosPlugin : PuckPlugin<SonosSettings>, IMediaSourceProvider
 {
     const string ZonePlayerTarget = "urn:schemas-upnp-org:device:ZonePlayer:1";
+    const string MdnsServiceType = "_sonos._tcp";
     static readonly TimeSpan TopologyInterval = TimeSpan.FromSeconds(60);
     static readonly TimeSpan EmptyTopologyRetry = TimeSpan.FromSeconds(15);
     static readonly TimeSpan StateMaxAge = TimeSpan.FromSeconds(15);
@@ -245,15 +246,28 @@ public sealed partial class SonosPlugin : PuckPlugin<SonosSettings>, IMediaSourc
     async Task<IReadOnlyList<string>> DiscoverHostsAsync(CancellationToken cancel)
     {
         if (DiscoverOverride is not null) return await DiscoverOverride(cancel).ConfigureAwait(false);
-        try
+        // Both at once: SSDP's answers come back to a port nobody opened, which a firewall that
+        // blocks incoming traffic drops (Omarchy's ufw does); mDNS answers by multicast, which it lets in.
+        var window = TimeSpan.FromSeconds(3);
+        var ssdp = Discover("SSDP", async () =>
+            (await LanTools.SsdpSearchAsync(ZonePlayerTarget, window, cancel).ConfigureAwait(false))
+                .Select(a => NormalizeHost(a.Location)).OfType<string>());
+        var mdns = Discover("mDNS", async () =>
+            (await LanTools.MdnsBrowseAsync(MdnsServiceType, window, cancel).ConfigureAwait(false))
+                .Select(s => s.Address.ToString()));  // the SOAP port (1400), not the one advertised
+        return (await Task.WhenAll(ssdp, mdns).ConfigureAwait(false)).SelectMany(h => h).Distinct().ToList();
+
+        async Task<IEnumerable<string>> Discover(string how, Func<Task<IEnumerable<string>>> find)
         {
-            var answers = await LanTools.SsdpSearchAsync(ZonePlayerTarget, TimeSpan.FromSeconds(3), cancel).ConfigureAwait(false);
-            return answers.Select(a => NormalizeHost(a.Location)).OfType<string>().Distinct().ToList();
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            Log.LogDebug(e, "Sonos SSDP discovery failed");
-            return [];
+            try
+            {
+                return (await find().ConfigureAwait(false)).ToList();
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Log.LogDebug(e, "Sonos {How} discovery failed", how);
+                return [];
+            }
         }
     }
 
