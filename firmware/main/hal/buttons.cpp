@@ -28,7 +28,16 @@ void buttonEvent(bool longPress) {
   post(longPress ? Ev::ButtonLong : Ev::Button);
 }
 
-void buttonsBegin() { pinInputPullup(PIN_BOOT_BTN); }
+void buttonsBegin() {
+  pinInputPullup(PIN_BOOT_BTN);
+  // Still held from the press that woke it from sleep: that press only wakes it (a long hold is
+  // still power off)
+  if (pinRead(PIN_BOOT_BTN) == 0) {
+    s_raw = s_down = true;
+    s_pressedAt = s_rawSince = millis();
+    s_swallowed = true;
+  }
+}
 
 void buttonsPoll(uint32_t now) {
   const bool raw = pinRead(PIN_BOOT_BTN) == 0;

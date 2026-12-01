@@ -44,6 +44,9 @@ void netForgetToken();
 void netOpenPortal();
 void netClosePortal();
 bool netPortalOpen();
+// Going to sleep: send what's queued (the "sleep" message), close the WebSocket, leave the network
+// and turn Wi-Fi off. Returns when done (or after ~2 s). There's no coming back: waking restarts.
+void netSleep();
 // For hello
 const char* deviceId();            // 16 hex chars, from the MAC
 const char* deviceName();          // "Puck-1D4D"
@@ -72,6 +75,7 @@ void storeSetString(const char* key, const char* value);
 void storeLoadCfg();                           // applies the saved cfg to g_model and hal
 void storeSaveCfgSoon();                       // debounced (main loop)
 void storePoll();                              // main loop
+void storeFlush();                             // a debounced save still waiting: now (before sleep)
 
 // ---- direct.cpp: talking to Claude without a hub
 void directBegin();                            // at boot (main loop): starts its tasks

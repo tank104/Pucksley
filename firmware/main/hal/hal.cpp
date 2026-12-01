@@ -135,17 +135,24 @@ void begin() {
   usb.tx_buffer_size = 8192;
   usb_serial_jtag_driver_install(&usb);
 
+  detail::sleepBootBegin();
   detail::inputBegin();
   detail::i2cBegin();
 
   detail::powerBegin();
+  // Motion before the screen: woken from sleep by a knock rather than a hand, it goes straight
+  // back to sleep from here, the screen and Wi-Fi never started (its half second of sampling
+  // happens at every start anyway, for the gyro bias)
+  detail::motionBegin();
+  detail::sleepIfKnocked();
+  detail::sleepReleasePins();
+
   if (!detail::lcdBegin()) logLine("[hal] display init failed");
   detail::lvglBegin();
   detail::lvglRedrawNow();  // an all-black first frame before the light comes up
   setBrightness(s_brightness);
 
   detail::touchBegin();
-  detail::motionBegin();
   detail::buttonsBegin();
   if (!detail::audioBegin()) logLine("[hal] sound is off");
   detail::startInputTask();
@@ -195,6 +202,7 @@ void diag(char* buf, size_t len) {
                    (int)inputMode(), (int)detail::touchOk(), (int)detail::powerOk(), (int)detail::audioOk(),
                    batteryPercent(), batteryMv(), (int)charging(), (int)usbPowered(),
                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  if (n > 0 && (size_t)n < len) n += detail::sleepDiag(buf + n, len - n);
   if (n > 0 && (size_t)n < len) n += detail::touchDiag(buf + n, len - n);
   if (n > 0 && (size_t)n < len) n += detail::eventCounts(buf + n, len - n);
   if (n > 0 && (size_t)n < len) n += detail::motionDiag(buf + n, len - n);

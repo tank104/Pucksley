@@ -273,7 +273,7 @@ void onTimer(JsonDocument& doc) {
 }
 
 void replyDiag(uint8_t tp) {
-  static char m[700];
+  static char m[800];
   hal::diag(m, sizeof m);
   size_t n = strlen(m);
   snprintf(m + n, sizeof m - n, " net=%d ws=%d usb=%d ip=%s rssi=%d", (int)g_model.net, (int)welcomed(TP_WS),
@@ -409,6 +409,7 @@ void onLine(uint8_t tp, char* line, size_t len) {
     if (doc["sound"].is<bool>()) g_model.sound = doc["sound"].as<bool>();
     if (doc["dim"].is<int>()) g_model.dimSec = std::max(0, doc["dim"].as<int>());
     if (doc["off"].is<int>()) g_model.offSec = std::max(0, doc["off"].as<int>());
+    if (doc["sleep"].is<int>()) g_model.sleepSec = clampv(doc["sleep"].as<int>(), 0, 65535);
     if (doc["sens"].is<float>()) g_model.sens = clampv(doc["sens"].as<float>(), 0.25f, 4.0f);
     if (doc["flip"].is<bool>()) g_model.flip = doc["flip"].as<bool>();
     if (doc["spk"].is<int>()) g_model.spk = clampv(doc["spk"].as<int>(), 0, 100);
@@ -780,6 +781,17 @@ bool portalOpen() { return netPortalOpen(); }
 void forgetWifi() {
   storeClearWifi();
   netReconfigure();
+}
+
+void sleep() {
+  storeFlush();
+  if (g_model.linked) {
+    // So the hub shows it asleep rather than lost, and knows not to speak to it
+    JsonDocument d;
+    d["t"] = "sleep";
+    send(d);
+  }
+  netSleep();
 }
 
 }  // namespace hub

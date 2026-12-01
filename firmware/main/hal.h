@@ -32,6 +32,10 @@ void setInputMode(InputMode mode);      // faces call this when the trackpad fac
 InputMode inputMode();
 float heading();                        // total degrees turned since boot (clockwise +), drift-corrected
 bool lifted();                          // true when the puck is held up (screen not facing up)
+// Held up: which way down is on the screen, in degrees, clockwise positive like Turn (before
+// sensitivity and flip). Turning the puck like a wheel, or rolling the wrist with it tipped in the
+// palm, moves it; it doesn't drift. False when it isn't held up.
+bool heldDial(float* deg);
 uint32_t lastActivityMs();              // millis() of the last touch, turn, button or motion
 void setTurnSensitivity(float k);       // multiplies Turn values (from cfg.sens)
 void setTurnFlip(bool flip);            // reverses Turn direction (from cfg.flip)
@@ -42,6 +46,16 @@ int batteryMv();
 bool charging();
 bool usbPowered();
 void powerOff();                        // AXP2101 shutdown (does nothing useful on USB power)
+
+// ---- deep sleep: Wi-Fi, the screen, touch and sound off, the CPU stopped, and only the motion
+// sensor awake (a few tens of µA) to wake the puck when it's picked up. Waking is a restart.
+enum class WakeReason : uint8_t { PowerOn, Motion, Button, Other };
+WakeReason wakeReason();                // why this start happened
+// Stops reading the sensors and sets the motion sensor to wake the puck when it's moved, after
+// checking its interrupt line really reaches the chip. False: it can't (the sensors carry on as
+// before), so the puck must stay awake. After true, call deepSleep() (the sensors are no longer read).
+bool armWakeOnMotion();
+[[noreturn]] void deepSleep();          // sound, touch and the screen off, then sleep until moved or BOOT is pressed
 
 // ---- sound (ES8311 + speaker amp); non-blocking, plays from a small audio task
 void beep(Tone t);

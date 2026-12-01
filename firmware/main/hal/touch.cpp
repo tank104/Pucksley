@@ -262,6 +262,13 @@ bool touchBegin() {
   return true;
 }
 
+void touchSleep() {
+  if (!s_ok) return;
+  I2cGuard lock;
+  s_touch.sleep();  // stops scanning; only a reset (touchBegin's pulse) brings it back
+  s_ok = false;
+}
+
 int touchDiag(char* buf, size_t len) {
   return snprintf(buf, len, "treads=%lu tpts=%lu tkinds=%lu/%lu/%lu/%lu/%lu ", (unsigned long)s_touchReads.load(),
                   (unsigned long)s_touchPoints.load(), (unsigned long)s_readKinds[0].load(), (unsigned long)s_readKinds[1].load(),

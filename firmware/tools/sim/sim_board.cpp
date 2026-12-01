@@ -3,6 +3,7 @@
 #include <lvgl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "config.h"
 #include "hal.h"
@@ -13,6 +14,7 @@
 uint32_t g_now = 1000;
 uint8_t g_fb[LCD_W * LCD_H * 3];
 bool g_lifted = false;
+float g_dial = 0;
 bool g_usb = false;
 bool g_quiet = false;
 static bool s_displayOn = true;
@@ -76,6 +78,11 @@ void setInputMode(InputMode m) {
 InputMode inputMode() { return s_mode; }
 float heading() { return 0; }
 bool lifted() { return g_lifted; }
+bool heldDial(float* d) {
+  if (!g_lifted) return false;
+  *d = g_dial;
+  return true;
+}
 uint32_t lastActivityMs() { return g_now; }
 void setTurnSensitivity(float) {}
 void setTurnFlip(bool) {}
@@ -84,6 +91,15 @@ int batteryMv() { return 3900; }
 bool charging() { return false; }
 bool usbPowered() { return g_usb; }
 void powerOff() { log("hal POWER OFF"); }
+WakeReason wakeReason() { return WakeReason::PowerOn; }
+bool armWakeOnMotion() {
+  log("hal arm wake-on-motion");
+  return true;
+}
+void deepSleep() {
+  log("hal DEEP SLEEP");
+  exit(0);
+}
 void beep(Tone t) {
   static const char* names[] = {"tick", "tap", "select", "success", "error", "chime"};
   if (t != Tone::Tick) log("beep %s", names[(int)t]);
@@ -156,6 +172,7 @@ void closeSetupPortal() {
   log("-> portal close");
 }
 bool portalOpen() { return s_portal; }
+void sleep() { log("-> sleep"); }
 void forgetWifi() {}
 }  // namespace hub
 

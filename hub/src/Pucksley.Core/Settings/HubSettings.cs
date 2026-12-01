@@ -246,6 +246,13 @@ public sealed class PuckRecord
     [Setting("Screen off after (s)", Order = 8, Advanced = true, Help = "0 = never.")]
     public int OffSeconds { get; set; } = 300;
 
+    [Setting("Sleep after (min)", Order = 8, Advanced = true,
+        Help = "On battery, unused this long, it turns Wi-Fi and the screen off and sleeps until it's picked up (or its BOOT button is pressed); it's back in a second or two. Asleep it can't hear the hub, so it stays awake while a timer runs. 0 = never.")]
+    public int SleepMinutes { get; set; } = 5;
+
+    /// <summary>When it last said it was going to sleep (cleared when it connects again).</summary>
+    public DateTimeOffset? SleptAt { get; set; }
+
     [Setting("Sounds", Order = 9, Advanced = true, Help = "Clicks and chimes.")]
     public bool Sounds { get; set; } = true;
 

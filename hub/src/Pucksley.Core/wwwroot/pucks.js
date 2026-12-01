@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 import { get, put, post, del, enc } from './api.js';
 import { store, on, refreshStatus } from './store.js';
 import { createForm, rangeControl, choiceControl } from './forms.js';
-import { puckOrb, setOrb, puckState, signalInfo, signalBars, batteryText, batteryIcon, faceName, transportBadges, pendingBanner, howToConnect, puckHubUrl } from './components.js';
+import { puckOrb, setOrb, puckState, signalInfo, signalBars, batteryText, batteryIcon, faceName, transportBadges, awayText, pendingBanner, howToConnect, puckHubUrl } from './components.js';
 
 function mediaOptions() {
   return [{ value: '', label: 'The household default' }, ...(store.status?.mediaSources || []).map((m) => ({ value: m.id, label: `${m.name} (${m.id.split(':')[0]})` }))];
@@ -180,7 +180,7 @@ function createPuckCard(initial) {
     const s = puckState(p);
     setOrb(orb, s.state, s.label);
     nameEl.textContent = p.name || p.deviceName || p.id;
-    subEl.textContent = [p.room || 'No room set', p.connected ? s.label : `Offline · last seen ${fmtAgo(p.lastSeen)}`].join(' · ');
+    subEl.textContent = [p.room || 'No room set', p.connected ? s.label : p.asleep ? 'Asleep: pick it up to wake it' : awayText(p)].join(' · ');
     badgesEl.replaceChildren(...transportBadges(p));
     el.classList.toggle('is-offline', !p.connected);
 
@@ -196,7 +196,7 @@ function createPuckCard(initial) {
       if (p.directMode) rows.push(fact('Without the hub', p.directMode === 'Off' ? 'Off (set it up on the Assistant page)' : p.directMode));
       rows.push(fact('Firmware', p.firmware || '—'));
     } else {
-      rows.push(fact('Last seen', fmtAgo(p.lastSeen)));
+      rows.push(fact(p.asleep ? 'Went to sleep' : 'Last seen', fmtAgo(p.lastSeen)));
     }
     rows.push(fact('Device', h('span', null, p.deviceName || '—', ' ', h('code', { class: 'muted small' }, p.id))));
     facts.replaceChildren(...rows.flat());

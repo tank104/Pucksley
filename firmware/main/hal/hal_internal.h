@@ -66,6 +66,9 @@ bool displayIsOff();
 void inputDisplayChanged(bool on);         // hal::setDisplayOn tells the input side
 float turnScale();                          // sensitivity * (flip ? -1 : 1)
 void startInputTask();
+// Stop (or restart) sampling touch, motion, buttons and the PMU; returns once the input task has
+// stopped touching the bus. For reconfiguring the motion sensor before sleep.
+void inputPause(bool paused);
 
 // ---- the sources, polled from the input task
 bool touchBegin();
@@ -78,11 +81,29 @@ void motionPoll(uint32_t nowUs);
 void motionModeChanged(InputMode mode);
 float motionHeading();
 bool motionLifted();
+bool motionHeldDial(float* deg);
+// Through motionBegin's first half second it lay flat, screen up, and didn't move: whatever woke
+// it from sleep was a knock, not someone picking it up.
+bool motionSettled();
+int motionSettledDiag(char* buf, size_t len);   // what motionSettled() judged by
+// Wake-on-motion: the sensor goes to its low-power accelerometer mode and toggles INT1 when moved.
+// Checks that PIN_IMU_INT follows the sensor's line (both levels) first. False: not armed; call
+// motionBegin() to have the sensor back as it was.
+bool motionArmWake();
+void touchSleep();                          // the touch controller's own sleep (a reset wakes it)
 void buttonsBegin();
 void buttonsPoll(uint32_t nowMs);
 void buttonEvent(bool longPress);           // from the BOOT pin or the PMU's power key
 bool powerBegin();
 void powerPoll(uint32_t nowMs);             // battery every ~2 s, power key IRQs every ~50 ms
+bool powerVbusNow();                        // USB power present, read from the PMU now (before the input task runs)
+
+// ---- deep sleep (sleep.cpp)
+void sleepBootBegin();                      // first thing at start-up: why it woke
+// Woken by a knock rather than a hand: straight back to sleep (call after motionBegin). Returns if not.
+void sleepIfKnocked();
+void sleepReleasePins();                    // the pins held through sleep go back to their drivers
+int sleepDiag(char* buf, size_t len);
 
 // ---- diagnostics (hal::diag)
 bool touchOk();
@@ -99,7 +120,12 @@ void es8311SetVolume(uint8_t reg32);       // 0x00 = -95.5 dB, 0xBF = 0 dB
 bool es7210Begin(int gainDb);              // the mic ADC; call with MCLK running
 void es7210SetGain(int gainDb);
 bool es7210Ok();
+void es8311Suspend();                      // DAC and analog off (es8311Begin brings it back)
+void es7210Suspend();                      // mics, mic bias and ADCs off (es7210Begin brings it back)
 bool audioBegin();
+// Amp off and both codecs in standby, with the audio task parked so it can't switch them back on.
+// For deep sleep only: there's no resume (waking restarts the chip).
+void audioSuspend();
 int audioDiag(char* buf, size_t len);      // mic/speaker state for hal::diag
 
 }  // namespace detail

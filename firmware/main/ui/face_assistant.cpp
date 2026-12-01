@@ -105,6 +105,10 @@ View currentView() {
 }
 
 const char* offlineText() {
+  // Just woken from sleep: Wi-Fi and the hub are a second or two away, and that's all it is
+  const bool waking = hal::wakeReason() != hal::WakeReason::PowerOn && lv_tick_get() < 10000;
+  if (waking && g_model.net != NetState::Pending && g_model.net != NetState::Portal && g_model.net != NetState::NoWifi)
+    return "Waking up\xE2\x80\xA6";
   switch (g_model.net) {
     case NetState::NoWifi: return "No Wi-Fi yet";
     case NetState::Joining: return "Joining Wi-Fi\xE2\x80\xA6";

@@ -197,6 +197,8 @@ std::atomic<int> s_spkDone{-1};      // finished playing (reported once)
 std::atomic<bool> s_spkPlaying{false};
 std::atomic<float> s_spkLevel{0};
 std::atomic<float> s_spkGain{0.5f};
+std::atomic<bool> s_suspendWanted{false};  // going to sleep: amp off, codecs in standby, task parked
+std::atomic<bool> s_suspended{false};
 
 int16_t s_rx[kBlock * 2];
 int16_t s_tx[kBlock * 2];
@@ -313,6 +315,15 @@ void audioTask(void*) {
   int16_t refBlock[kBlock];
 
   for (;;) {
+    if (s_suspendWanted.load()) {
+      // Deep sleep is next: the amp off first (no pop), then the codecs' own standby. Parked for
+      // good; waking restarts the chip.
+      pinWrite(PIN_PA_EN, 0);
+      es8311Suspend();
+      if (s_micOk) es7210Suspend();
+      s_suspended = true;
+      for (;;) vTaskDelay(portMAX_DELAY);
+    }
     // ---- in: 10 ms from the mics (this read paces the whole loop)
     size_t got = 0;
     if (i2s_channel_read(s_rxCh, s_rx, sizeof(s_rx), &got, 100) != ESP_OK || got == 0) {
@@ -625,6 +636,18 @@ bool audioBegin() {
   xTaskCreatePinnedToCore(audioTask, "audio", 8192, nullptr, 6, &s_audioTask, 0);  // the echo canceller uses ~3 KB of it
   s_ok = true;
   return true;
+}
+
+void audioSuspend() {
+  if (!s_ok || !s_audioTask) {
+    pinWrite(PIN_PA_EN, 0);
+    return;
+  }
+  s_micOn = false;
+  s_bargeArmed = false;
+  s_suspendWanted = true;
+  // A round is 10 ms (paced by the mic read, which gives up after 100 ms)
+  for (int i = 0; i < 50 && !s_suspended.load(); i++) vTaskDelay(pdMS_TO_TICKS(5));
 }
 
 }  // namespace detail

@@ -37,6 +37,11 @@ void face(const char* f);                    // the face now showing (only sent 
 void speakerVolume(int v);                   // the person changed it on the puck
 void log(const char* fmt, ...);
 
+// ---- going to sleep (hal::deepSleep comes next)
+// Tells the hub the puck is going to sleep, saves settings still waiting, closes the link and turns
+// Wi-Fi off. Blocks up to ~2 s.
+void sleep();
+
 // ---- Wi-Fi setup
 void openSetupPortal();                      // the "Puck-XXXX" access point with a setup page
 void closeSetupPortal();

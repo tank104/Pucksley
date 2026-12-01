@@ -57,6 +57,12 @@ void readBattery() {
 
 bool powerOk() { return s_ok; }
 
+bool powerVbusNow() {
+  if (!s_ok) return false;
+  I2cGuard lock;
+  return s_pmu.isVbusIn();
+}
+
 bool powerBegin() {
   I2cGuard lock;
   if (!s_pmu.begin(i2cBus(), I2C_ADDR_PMU)) {
