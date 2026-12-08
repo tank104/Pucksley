@@ -50,6 +50,10 @@ public sealed class PuckSession
     public string Face { get; private set; } = "";
     public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
     internal JsonObject? LastState { get; set; }
+
+    /// <summary>The widget cards this puck has (as sent, JSON), so only changed ones go out. Lock <see cref="WidgetGate"/>.</summary>
+    internal List<string> SentWidgets { get; set; } = [];
+    internal readonly object WidgetGate = new();
     /// <summary>What direct mode setup this puck was last sent (a fingerprint), on which link, and in words.</summary>
     internal string? DirectSent { get; set; }
     internal PuckConnection? DirectLink { get; set; }

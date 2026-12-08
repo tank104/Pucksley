@@ -231,6 +231,39 @@ void onControl(JsonDocument& doc) {
   model_mark(D_CTLS);
 }
 
+// A widget card: replaces card i (the list grows to hold it). See docs/PROTOCOL.md.
+void onWidget(JsonDocument& doc) {
+  int i = doc["i"] | -1;
+  if (i < 0 || i >= MAX_WIDGETS) return;
+  Widget& w = model_widgets()[i];
+  memset(&w, 0, sizeof w);
+  MODEL_SET(w.id, doc["id"] | "");
+  MODEL_SET(w.title, doc["g"] | "");
+  MODEL_SET(w.value, doc["v"] | "");
+  MODEL_SET(w.unit, doc["u"] | "");
+  MODEL_SET(w.caption, doc["cap"] | "");
+  for (JsonVariant v : doc["rows"].as<JsonArray>()) {
+    if (w.nrows >= MAX_WIDGET_ROWS) break;
+    JsonArray r = v.as<JsonArray>();
+    WidgetRow& row = w.rows[w.nrows++];
+    MODEL_SET(row.label, r[0] | "");
+    MODEL_SET(row.value, r[1] | "");
+    row.tone = (uint8_t)clampv(r[2] | 0, 0, 4);
+  }
+  JsonArray g = doc["gauge"].as<JsonArray>();
+  if (g.size() >= 3 && g[1].as<float>() > g[0].as<float>()) {
+    w.gauge = true;
+    w.gmin = g[0].as<float>();
+    w.gmax = g[1].as<float>();
+    w.gval = g[2].as<float>();
+    w.hasMark = g.size() >= 4;
+    w.gmark = w.hasMark ? g[3].as<float>() : 0;
+  }
+  MODEL_SET(w.ctl, doc["ctl"] | "");
+  if (i + 1 > g_model.wdgCount) g_model.wdgCount = (uint8_t)(i + 1);
+  model_mark(D_WDGS);
+}
+
 void onControlValue(JsonDocument& doc) {
   const char* id = doc["id"] | "";
   for (int i = 0; i < g_model.ctlCount; i++) {
@@ -465,6 +498,13 @@ void onLine(uint8_t tp, char* line, size_t len) {
     onControl(doc);
   } else if (!strcmp(t, "ctlv")) {
     onControlValue(doc);
+  } else if (!strcmp(t, "wdgs")) {
+    // the list is replaced: n cards follow
+    g_model.wdgCount = 0;
+    memset(model_widgets(), 0, sizeof(Widget) * MAX_WIDGETS);
+    model_mark(D_WDGS);
+  } else if (!strcmp(t, "wdg")) {
+    onWidget(doc);
   } else if (!strcmp(t, "timer")) {
     onTimer(doc);
   } else if (!strcmp(t, "notify")) {

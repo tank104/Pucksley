@@ -32,12 +32,15 @@ public sealed class PluginHost
 /// <summary>A puck control with its plugin.</summary>
 public sealed record ControlEntry(string GlobalId, PuckControl Control, PluginHost Host);
 
+/// <summary>A widget with its plugin. <paramref name="DialGlobalId"/> is its dial's control, prefixed with the plugin id.</summary>
+public sealed record WidgetEntry(string GlobalId, PuckWidget Widget, string? DialGlobalId, PluginHost Host);
+
 /// <summary>A media source with its plugin.</summary>
 public sealed record MediaSourceEntry(string GlobalId, string Name, string LocalId, IMediaSourceProvider Provider, PluginHost Host);
 
 /// <summary>
 /// Finds the plugins, starts and stops them, keeps their settings, and gathers what they offer:
-/// tools, context, controls, media sources and speech engines.
+/// tools, context, controls, widgets, media sources and speech engines.
 /// </summary>
 public sealed partial class PluginManager : IAsyncDisposable
 {
@@ -72,6 +75,7 @@ public sealed partial class PluginManager : IAsyncDisposable
     public event Action? ControlsChanged;
     public event Action<string, double?, bool?, string?>? ControlValueChanged;
     public event Action<string>? NowPlayingChanged;
+    public event Action? WidgetsChanged;
     public event Action<PluginHost>? StatusChanged;
 
     // ------------------------------------------------------------------ discovery
@@ -258,6 +262,7 @@ public sealed partial class PluginManager : IAsyncDisposable
         }
         ToolsChanged?.Invoke();
         ControlsChanged?.Invoke();
+        WidgetsChanged?.Invoke();
     }
 
     internal void OnToolsChanged(PluginHost h)
@@ -276,6 +281,8 @@ public sealed partial class PluginManager : IAsyncDisposable
         ControlValueChanged?.Invoke($"{h.Id}:{localId}", value, on, text);
 
     internal void OnNowPlaying(PluginHost h, string localSource) => NowPlayingChanged?.Invoke($"{h.Id}:{localSource}");
+
+    internal void OnWidgetsChanged(PluginHost h) => WidgetsChanged?.Invoke();
 
     internal void OnStatus(PluginHost h) => StatusChanged?.Invoke(h);
 
@@ -447,6 +454,32 @@ public sealed partial class PluginManager : IAsyncDisposable
             _log.LogWarning(e, "Control {Id} failed", globalId);
         }
     }
+
+    /// <summary>Every widget (at most 8), in plugin order. Not cached: plugins serve them from their own caches.</summary>
+    public IReadOnlyList<WidgetEntry> Widgets
+    {
+        get
+        {
+            var list = new List<WidgetEntry>();
+            foreach (var h in Active.OrderBy(p => p.Id, StringComparer.Ordinal))
+            {
+                if (h.Plugin is not IWidgetProvider provider) continue;
+                try
+                {
+                    foreach (var w in provider.GetWidgets())
+                        list.Add(new WidgetEntry($"{h.Id}:{w.Id}", w, string.IsNullOrEmpty(w.Dial) ? null : $"{h.Id}:{w.Dial}", h));
+                }
+                catch (Exception e)
+                {
+                    _log.LogWarning(e, "Plugin {Id} failed to list widgets", h.Id);
+                }
+            }
+            return list.Take(MaxWidgets).ToList();
+        }
+    }
+
+    /// <summary>The puck keeps at most this many widgets.</summary>
+    public const int MaxWidgets = 8;
 
     /// <summary>Every media source (Sonos rooms, Spotify, this PC…).</summary>
     public IReadOnlyList<MediaSourceEntry> MediaSources

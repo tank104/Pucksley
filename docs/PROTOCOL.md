@@ -54,7 +54,7 @@ When both transports are up, the hub prefers Wi-Fi for audio and keeps USB for s
      puck shows the code; someone approves it in the hub's web page (which shows the same code).
      When they do, the hub sends `welcome ok:true` with a fresh token on the same connection.
    - `{"t":"welcome","ok":false,"error":"Rejected"}` — the puck shows the error and retries in 30 s.
-3. After `welcome ok:true` the hub sends `time`, `cfg`, `ctls` and `state`.
+3. After `welcome ok:true` the hub sends `time`, `cfg`, `ctls`, `wdgs` and `state`.
 
 Until welcomed, the hub ignores everything from the puck except `hello`, `pong`, `bat`, `log`,
 `net` and `diag`.
@@ -153,6 +153,34 @@ puck  {"t":"media","a":"vol","v":32}                         home face: turned (
 Control kinds (`k`): `num` (a value with `min`/`max`/`step`/`u` unit), `bool` (`on`), `act` (a button),
 `sel` (`opts` array of strings, `v` = index). `txt` overrides the displayed value. At most 16 controls.
 
+## Widgets (cards the plugins put on the puck)
+
+The **Widgets** face shows one card per page: a reading at a glance with a few states under it,
+and optionally a gauge around the rim and a dial. A person swipes between cards.
+
+```
+hub   {"t":"wdgs","n":2}                                      the list is replaced; n cards follow
+hub   {"t":"wdg","i":0,"id":"w0","g":"Pool","v":"22.9","u":"°C","cap":"pH 7.4 · ORP 715",
+       "rows":[["Pool pump","75%",2],["Spa pump","On",2],["Spa heating","On",3],["Acid dosing","Off",1]]}
+hub   {"t":"wdg","i":1,"id":"w1","g":"Spa","v":"38.7","u":"°C","cap":"Set","gauge":[30,40,38.7,39.5],"ctl":"c4",
+       "rows":[["Heating","Off",1],["Spa pump","Off",1],["Power","Peak to 21:00",0]]}
+hub   {"t":"wdg","i":0, …}                                     one card changed: card i is replaced whole
+puck  {"t":"ctl","id":"c4","v":38.5}                           turned on a card with a dial: the control changes
+```
+
+| Field | Meaning |
+|---|---|
+| `g` | The title (≤ 20). |
+| `v`, `u` | The reading (≤ 10; none shows a dash) and its unit. |
+| `cap` | The line under the reading (≤ 30). With `ctl` it labels the dial's value, which the puck adds and keeps current: `"Set"` shows *Set 39.5°C*. |
+| `rows` | Up to 4 `[label, value, tone]`. Tones: `0` none (no dot), `1` off (grey dot, grey value), `2` on (green), `3` warm (orange), `4` alert (red dot, red value). |
+| `gauge` | `[min, max, value]` or `[min, max, value, mark]`: an arc around the rim up to `value`, and a mark (a target). With `ctl` the dial's value is the mark. |
+| `ctl` | The short id of a `num` control. Turning the puck on the card changes that control, sent as `ctl` exactly as from the Controls face; while it turns, the card shows the new value. |
+
+The hub sends the list after the controls (a card names its dial by the control's short id), the
+whole list again whenever the controls change, and otherwise only the cards that changed. At most 8
+cards. The face is in the picker only while there are some.
+
 ## Timers and confirmations
 
 | Message | Dir | Fields | Meaning |
@@ -208,4 +236,4 @@ flash: use keys you can revoke, ideally with spending limits.
 
 ## Face ids
 
-`assistant`, `home`, `controls`, `timer`, `status`, `confirm`, `setup`, `picker`, `spin`, `dice`, `pong`.
+`assistant`, `home`, `controls`, `widgets`, `timer`, `status`, `confirm`, `setup`, `picker`, `spin`, `dice`, `pong`.

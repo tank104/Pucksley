@@ -34,6 +34,28 @@ struct Control {
   uint8_t nopts = 0;
 };
 
+// A card on the Widgets face, from a plugin. All zero is an empty card, so the list can be
+// allocated zeroed (in PSRAM: see model_widgets()).
+struct WidgetRow {
+  char label[22];
+  char value[18];
+  uint8_t tone;           // 0 none, 1 off, 2 on, 3 warm, 4 alert
+};
+
+struct Widget {
+  char id[6];             // short id from the hub ("w1")
+  char title[24];
+  char value[16];         // the big reading; empty shows a dash
+  char unit[10];
+  char caption[36];       // with a dial: the label before the dial's value ("Set" -> "Set 39.5°C")
+  WidgetRow rows[MAX_WIDGET_ROWS];
+  uint8_t nrows;
+  bool gauge;             // the rim arc: gval between gmin and gmax
+  bool hasMark;           // a mark on it at gmark (a dial's value takes its place)
+  float gmin, gmax, gval, gmark;
+  char ctl[8];            // a Num control's short id: turning the card changes it
+};
+
 struct Timer {
   bool active = false;
   bool local = false;     // the puck's own (set with no hub around): it rings it itself
@@ -96,6 +118,9 @@ struct Model {
   Control ctls[MAX_CONTROLS];
   uint8_t ctlCount = 0;
 
+  // ---- cards from the plugins (the cards themselves: model_widgets())
+  uint8_t wdgCount = 0;
+
   // ---- timers the hub is running
   Timer timers[MAX_TIMERS];
 
@@ -150,7 +175,12 @@ enum Dirty : uint32_t {
   D_BAT = 1u << 12,
   D_FACE_REQ = 1u << 13,
   D_LISTEN = 1u << 14,  // listenRequest set
+  D_WDGS = 1u << 15,    // a widget card (or the list) changed
 };
+
+// The widget cards (MAX_WIDGETS of them, wdgCount in use), allocated zeroed in PSRAM on first use:
+// they're read only by the faces, and internal RAM is kept for Wi-Fi, stacks and DMA
+Widget* model_widgets();
 
 void model_mark(uint32_t bits);   // safe from any task
 uint32_t model_take_dirty();      // returns and clears the dirty bits

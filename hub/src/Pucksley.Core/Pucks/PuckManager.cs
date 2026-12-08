@@ -17,7 +17,7 @@ public sealed record PendingPuck(string Id, string Name, string Code, string Add
 
 /// <summary>
 /// All the pucks: who's connected, approving new ones, and keeping each one's screen up to date
-/// (settings, controls, timers, what's playing). Also delivers the plugins' notifications,
+/// (settings, controls, widgets, timers, what's playing). Also delivers the plugins' notifications,
 /// announcements and confirmations.
 /// </summary>
 public sealed partial class PuckManager : IAsyncDisposable
@@ -46,6 +46,7 @@ public sealed partial class PuckManager : IAsyncDisposable
         _log = loggers.CreateLogger("Pucks");
         plugins.ControlsChanged += BroadcastControls;
         plugins.ControlValueChanged += OnControlValue;
+        plugins.WidgetsChanged += BroadcastWidgets;
         plugins.NowPlayingChanged += source => _ = RefreshFollowersAsync(source);
     }
 
@@ -304,6 +305,7 @@ public sealed partial class PuckManager : IAsyncDisposable
         c.Send(TimeMessage());
         SendConfig(s, c);
         SendControls(s, c);
+        SendWidgets(s, c);   // after the controls: a widget's dial names one by its short id
         if (c.Kind == "wifi") SendDirect(s);   // a new link always gets it (see DirectLink)
         if (Plugins.TimerHandler is { } th)
         {
@@ -429,6 +431,75 @@ public sealed partial class PuckManager : IAsyncDisposable
     void BroadcastControls()
     {
         foreach (var s in Sessions) SendControls(s);
+        BroadcastWidgets();   // a dial's short id may have moved: those cards differ now
+    }
+
+    // ------------------------------------------------------------------ widgets
+
+    /// <summary>The cards as the puck gets them: short ids ("w0"…), a dial as its control's short id, text clipped to the puck's buffers.</summary>
+    List<JsonObject> WidgetMessages()
+    {
+        var widgets = Plugins.Widgets;
+        List<string> controlIds;
+        lock (this) controlIds = _controlIds;
+        var list = new List<JsonObject>(widgets.Count);
+        for (int i = 0; i < widgets.Count; i++)
+        {
+            var w = widgets[i].Widget;
+            var m = new JsonObject { ["t"] = "wdg", ["i"] = i, ["id"] = $"w{i}", ["g"] = Clip(w.Title, 20) };
+            if (w.Value is not null) m["v"] = Clip(w.Value, 10);
+            if (w.Unit is not null) m["u"] = Clip(w.Unit, 6);
+            if (w.Caption is not null) m["cap"] = Clip(w.Caption, 30);
+            if (w.Rows.Count > 0)
+                m["rows"] = new JsonArray(w.Rows.Take(4).Select(r => (JsonNode)new JsonArray(Clip(r.Label, 18), Clip(r.Value, 14), (int)r.Tone)).ToArray());
+            if (w.Gauge is { } g && g.Max > g.Min && double.IsFinite(g.Value))
+            {
+                var gauge = new JsonArray(g.Min, g.Max, g.Value);
+                if (g.Mark is double mark && double.IsFinite(mark)) gauge.Add(mark);
+                m["gauge"] = gauge;
+            }
+            int dial = widgets[i].DialGlobalId is { } d ? controlIds.IndexOf(d) : -1;
+            if (dial >= 0) m["ctl"] = $"c{dial}";
+            PuckText.CleanStrings(m);   // now, so what's compared is what the puck got
+            list.Add(m);
+        }
+        return list;
+    }
+
+    /// <summary>A puck's whole widget list (on a new link).</summary>
+    void SendWidgets(PuckSession s, PuckConnection via)
+    {
+        lock (s.WidgetGate)
+        {
+            var messages = WidgetMessages();
+            via.Send(new JsonObject { ["t"] = "wdgs", ["n"] = messages.Count });
+            foreach (var m in messages) via.Send(m);
+            s.SentWidgets = messages.Select(m => m.ToJsonString()).ToList();
+        }
+    }
+
+    /// <summary>Every puck gets the cards that changed since it last got them; the whole list when there are more or fewer.</summary>
+    void BroadcastWidgets()
+    {
+        foreach (var s in Sessions)
+        {
+            lock (s.WidgetGate)
+            {
+                var messages = WidgetMessages();
+                var json = messages.Select(m => m.ToJsonString()).ToList();
+                if (json.Count != s.SentWidgets.Count)
+                {
+                    s.Send(new JsonObject { ["t"] = "wdgs", ["n"] = messages.Count });
+                    foreach (var m in messages) s.Send(m);
+                }
+                else
+                {
+                    for (int i = 0; i < json.Count; i++)
+                        if (json[i] != s.SentWidgets[i]) s.Send(messages[i]);
+                }
+                s.SentWidgets = json;
+            }
+        }
     }
 
     void OnControlValue(string globalId, double? value, bool? on, string? text)

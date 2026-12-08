@@ -84,6 +84,7 @@ static void buildList() {
   s_items[s_n++] = F_ASSISTANT;
   s_items[s_n++] = F_HOME;
   if (g_model.ctlCount > 0) s_items[s_n++] = F_CONTROLS;
+  if (g_model.wdgCount > 0) s_items[s_n++] = F_WIDGETS;
   s_items[s_n++] = F_TIMER;
   s_items[s_n++] = F_STATUS;
   s_items[s_n++] = F_SPIN;
@@ -308,6 +309,19 @@ void drawGlyph(FaceId f, lv_obj_t* p, float k) {
       arcSpan(a, 210, 400);
       lv_obj_t* n = label(p, &nunito_28, COL_WHITE, "21");
       center(n, 0, 0);
+      break;
+    }
+    case F_WIDGETS: {
+      // a reading over two states
+      lv_obj_t* n = label(p, &nunito_40, COL_WHITE, "23\xC2\xB0");
+      center(n, 0, -S(34));
+      const uint32_t tones[2] = {COL_GREEN, COL_CLAUDE};
+      for (int i = 0; i < 2; i++) {
+        lv_obj_t* d = circle(p, S(14), tones[i]);
+        center(d, -S(46), S(20) + i * S(30));
+        lv_obj_t* bar = box(p, S(72), S(10), COL_GREY2, LV_RADIUS_CIRCLE);
+        center(bar, S(10), S(20) + i * S(30));
+      }
       break;
     }
     case F_TIMER: {
