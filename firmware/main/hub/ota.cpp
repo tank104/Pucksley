@@ -31,7 +31,9 @@ namespace detail {
 namespace {
 
 constexpr uint32_t kProveMs = 5 * 60 * 1000;
-constexpr size_t kChunk = 4096;
+// The download buffer is in PSRAM: internal RAM is short (~11 KB free with Wi-Fi up), and the flash
+// driver copies a PSRAM source through a small internal buffer of its own
+constexpr size_t kChunk = 8192;
 
 struct Job {
   char url[224];
@@ -94,8 +96,13 @@ const char* fetch(const Job& job) {
   cfg.buffer_size = 2048;
   cfg.keep_alive_enable = false;
   esp_http_client_handle_t http = esp_http_client_init(&cfg);
-  if (!http) return "out of memory";
-  uint8_t* buf = (uint8_t*)heap_caps_malloc(kChunk, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!http) {
+    hal::logLine("[ota] no memory for the HTTP client: %u internal, %u PSRAM free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return "out of memory for the download";
+  }
+  uint8_t* buf = (uint8_t*)heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!buf) buf = (uint8_t*)malloc(kChunk);
   esp_ota_handle_t ota = 0;
   bool otaOpen = false;
   mbedtls_sha256_context sha;
@@ -104,7 +111,7 @@ const char* fetch(const Job& job) {
   size_t got = 0;
 
   if (!buf) {
-    err = "out of memory";
+    err = "out of memory for the download buffer";
   } else if (esp_http_client_open(http, 0) != ESP_OK) {
     err = "couldn't reach the hub for the download";
   } else if (esp_http_client_fetch_headers(http) < 0 || esp_http_client_get_status_code(http) != 200) {
@@ -222,7 +229,8 @@ void otaStart(const char* url, size_t size, const char* shaHex) {
   if (xTaskCreatePinnedToCore(otaTask, "ota", 6144, job, 3, nullptr, 0) != pdPASS) {
     delete job;
     s_busy = false;
-    report("failed", -1, "out of memory");
+    hal::logLine("[ota] no memory for the task: %u internal free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    report("failed", -1, "out of memory for the update task");
     return;
   }
   hal::logLine("[ota] downloading %u bytes", (unsigned)size);

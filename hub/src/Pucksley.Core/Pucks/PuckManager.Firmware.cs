@@ -61,7 +61,7 @@ public sealed partial class PuckManager
                 await Task.Delay(250, cancel).ConfigureAwait(false);
                 if (Session(puckId) is not { } back || back.HelloAt <= writtenAt) continue;
                 if (back.Elf.Length > 0 && !info.Elf.StartsWith(back.Elf, StringComparison.OrdinalIgnoreCase))
-                    return new(false, $"{back.Name} came back on another build ({back.Build}): the new firmware didn't keep itself.");
+                    return new(false, $"{back.Name} went back to the firmware it had ({back.Build}, {back.Elf}): the new one didn't start properly.");
                 _log.LogInformation("{Puck} is running {Version}", back.Name, info.Version);
                 return new(true, $"{back.Name} is running {info.Version} now.", info.Version);
             }
