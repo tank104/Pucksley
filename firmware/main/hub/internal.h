@@ -47,6 +47,8 @@ bool netPortalOpen();
 // Going to sleep: send what's queued (the "sleep" message), close the WebSocket, leave the network
 // and turn Wi-Fi off. Returns when done (or after ~2 s). There's no coming back: waking restarts.
 void netSleep();
+// The hub the WebSocket goes to (false before one was found)
+bool hubAddress(char* host, size_t len, uint16_t* port);
 // For hello
 const char* deviceId();            // 16 hex chars, from the MAC
 const char* deviceName();          // "Puck-1D4D"
@@ -89,6 +91,14 @@ void directSetTzMin(int minutes);              // local time offset, for Claude'
 void onLine(uint8_t tp, char* line, size_t len);
 void protoTick(uint32_t now);
 void applyCfgToHal();
+
+// ---- ota.cpp: firmware updates over Wi-Fi (main loop, except where it says)
+void otaBootCheck();                           // at start: new firmware that still has to prove itself?
+void otaWelcomed();                            // a hub welcomed us: keep this firmware
+void otaStart(const char* url, size_t size, const char* shaHex);  // the hub's "ota" message
+void otaTick(uint32_t now);
+bool otaHoldsSleep();                          // updating, or not yet kept
+const char* buildId();                         // the start of this build's ELF SHA-256
 
 }  // namespace detail
 }  // namespace hub

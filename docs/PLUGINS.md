@@ -1,7 +1,7 @@
 # Writing Pucksley plugins
 
 A plugin gives Claude **tools** (things it can do), and optionally live **context** for each turn,
-**dials** on the puck, **media sources** for the Home face, **speech engines**, **buttons** on the
+**dials** on the puck, **cards** on its Widgets face, **media sources** for the Home face, **speech engines**, **buttons** on the
 hub's web page and **HTTP endpoints**. Everything a plugin needs is in `Pucksley.Sdk`
 (`hub/src/Pucksley.Sdk`); read `IPlugin.cs` and `Tools.cs` first, they're short.
 
@@ -112,6 +112,7 @@ properties without `[Setting]` (saved with `SaveSettings()`) or in `Context.Data
 | `GetContextAsync(caller)` | Live state for the system prompt on each turn ("Kitchen: playing Teardrop, vol 25"). |
 | `Instructions` | Static guidance for the system prompt. |
 | `GetControls()` / `OnControlAsync()` | Dials on the puck's Controls face (volume, setpoint, a lamp switch). Call `Context.ControlsChanged()` / `ControlValueChanged()` when they change. |
+| `IWidgetProvider` | Cards on the puck's Widgets face: a reading, up to four states with coloured dots, a gauge around the rim, and optionally a dial (the id of one of your Number controls: turning the puck on the card changes it). Serve them from a cache and call `Context.WidgetsChanged()` when they change; the hub sends the pucks only the cards that did. |
 | `IMediaSourceProvider` | Now playing + media keys + volume for the puck's Home face (one source per Sonos room, Spotify, this PC). |
 | `ISpeechToText` / `ITextToSpeech` | Speech engines, selectable in the hub's Voice settings. |
 | `IDirectSpeechToText` / `IDirectTextToSpeech` | The same engines called straight from the puck when the hub is away (direct mode): return the HTTPS request to make (URL, headers, form fields or a body template with `%TEXT%`), or null when the puck couldn't make it (no key, a server only the hub can reach). |

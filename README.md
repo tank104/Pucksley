@@ -38,15 +38,17 @@ Kitchen Sonos, the heating, a lamp, and a timer. The rest are drawn by the firmw
 | Turn while it talks | The speaker volume. |
 | **Home** face | What's playing in the room this puck is in (Sonos room, Spotify or the PC). Turn for volume, tap to play or pause, swipe for the next or previous track, hold to mute. |
 | **Controls** face | Dials from the plugins: a Sonos room's volume, the heating setpoint, a lamp, "TV off". |
+| **Widgets** face | Cards from the plugins, at a glance: the pool's temperature with its pumps, spa heating and acid dosing; the spa's thermostat, where turning the puck sets the temperature. Swipe between them. |
 | **Timer** face | Timers you set by voice count down here; turn and tap to set one by hand. |
 | Something drastic ("shut down the PC") | The puck asks first: turn for Yes or No, then tap. |
-| **Side button** | Picks a face (Assistant, Home, Controls, Timer, Status, and three toys): turn the puck or swipe, then tap. In the hand, twist it (keep it twisted to keep going). Hold the button to power off. |
+| **Side button** | Picks a face (Assistant, Home, Controls, Widgets, Timer, Status, and three toys): turn the puck, run a finger round the rim (clockwise for the next) or swipe, then tap. In the hand, twist it (keep it twisted to keep going). Hold the button to power off. |
 | Leave it alone on battery | After 5 minutes unused it sleeps: Wi-Fi, screen and sound off, only the motion sensor awake. Pick it up (or press BOOT) and it's back in a second or two, listening if *Lift to talk* is on. A knock on the desk doesn't wake it for long. It stays awake while a timer runs, and never sleeps on USB power. *Sleep after* in the puck's settings. |
 
 Things to try: *"What's the weather doing this afternoon?"*, *"Play Massive Attack in the kitchen."*, *"Turn
 the lounge down a bit."*, *"Group the kitchen with the study."*, *"Set a timer for pasta, ten minutes."*,
 *"Remind me at five to call Mum."*, *"Turn the heating up half a degree."*, *"Turn off the downstairs TV."*,
 *"Add milk to the shopping list."*, *"What's on my screen?"*, *"Switch the PC to my headphones."*,
+*"How warm is the pool?"*, *"Set the spa to 38."*,
 *"Remember that the bins go out on Tuesday nights."*
 
 ## Where things run
@@ -61,6 +63,7 @@ the lounge down a bit."*, *"Group the kitchen with the study."*, *"Set a timer f
 | Shelly relays, Kasa/Tapo plugs | **a hub at home** | Local HTTP (Shelly Cloud exists, but it's slower and rate-limited). |
 | Samsung / LG TV | **a hub at home** | The local remote-control connection, plus Wake-on-LAN to turn it on. |
 | Home Assistant | **a hub at home** | Its local address (unless you have Nabu Casa). |
+| SplashMe pool, spa heat controller | **a hub at home** | Their local APIs on the LAN. |
 | The PC: volume, apps, media, power | **the PC app** | Only the PC can do these. |
 | Local Whisper / Piper speech | **a hub** | They run on the hub's CPU. |
 
@@ -172,6 +175,13 @@ idf.py -p COM5 flash
 To keep a copy of what's on the board first (all 16 MB):
 `python -m esptool --chip esp32s3 --port COM5 read_flash 0 0x1000000 board-backup.bin`.
 
+**After that, over Wi‑Fi.** A puck on Wi‑Fi takes new firmware through the hub: *Pucks → Update
+firmware…* in the hub's page (pick `firmware/build/pucksley.bin`), or `./scripts/ota.sh [puck]` on
+the hub's machine. The puck downloads it from the hub, checks it, restarts into it, and keeps it
+once the hub welcomes it back; if the new firmware can't get there (no Wi‑Fi for 5 minutes, or a
+crash first), it goes back to the old one. Pucks flashed before 9 December 2026 need one USB flash
+first, for the bootloader that can go back.
+
 ### 3. Get it on Wi‑Fi and approved
 
 - **Plugged into the hub PC by USB:** the hub trusts it straight away, and it appears in the page under
@@ -195,6 +205,8 @@ then means the kitchen speaker.
 | **Smart plugs** | Add each plug (type and IP); Tapo/Kasa need your TP-Link login | Shelly (Gen1 to Gen3), TP-Link Kasa, Tapo, or any on/off URL. Seven Shelly Gen3 relays were found on your LAN; name them here. |
 | **Home Assistant** | URL and a long-lived access token | Find and control anything, scenes and scripts, plus "ask Home Assistant" for whatever the tools don't cover. |
 | **Underfloor heating** | Your UFH API URL and a token | Status, the house setpoint (or a change relative to it), zone overrides and offsets, history. The API takes Clerk JWTs: give the dashboard's JWT template a long lifetime, then in the dashboard's browser console run `await Clerk.session.getToken({ template: '<template name>' })` and paste the result. |
+| **SplashMe pool** | The controller's IP address (its LAN API needs firmware 2.5.46 or newer), and which outputs are the spa pump and spa heating: their numbers as the SplashMe app counts them (from 0), or their names | A **Pool** card on the Widgets face: the water temperature, pH and ORP, the pool pump, the spa pump, spa heating and acid dosing (red when the acid runs low). *"How's the pool?"* It only reads, and reading needs no key; the controller's envelope key (optional) checks what it reads and lets you name the outputs. |
+| **Spa heat controller** | Its IP address, and its web password to set the temperature | For the ESP32 spa thermostat that heats a spa through a SplashMe controller. A **Spa** card: the spa's temperature on a gauge with the set temperature marked, heating, the pump and the power-price period. Turn the puck on the card to set the temperature (also a dial on the Controls face, and *"set the spa to 38"*). |
 | **Weather** | Uses the household location | Open-Meteo, no key. Now, hourly and 7-day. |
 | **Timers** | – | Timers, alarms (repeating too) and reminders, spoken and shown on the puck that set them. |
 | **Orca** (hub on the PC running Orca) | – | Your coding-agent sessions: "anything waiting on me?", what's running and done. A banner and chime when a session starts waiting on you or finishes, and an "Agents" tile (press it to hear who needs you). Reads Orca's `orca` command-line tool every few seconds. |

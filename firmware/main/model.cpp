@@ -1,9 +1,25 @@
 #include "model.h"
 #include "platform.h"
+#include <stdlib.h>
 #include <string.h>
 #include <atomic>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
 
 Model g_model;
+
+Widget* model_widgets() {
+  static Widget* const s_widgets = [] {
+    void* p = nullptr;
+#ifdef ESP_PLATFORM
+    p = heap_caps_calloc(MAX_WIDGETS, sizeof(Widget), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (!p) p = calloc(MAX_WIDGETS, sizeof(Widget));
+    return static_cast<Widget*>(p);
+  }();
+  return s_widgets;
+}
 
 static std::atomic<uint32_t> s_dirty{0};
 

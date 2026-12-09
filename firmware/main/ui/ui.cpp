@@ -9,8 +9,8 @@
 namespace ui {
 
 static const Face* const FACES[F_COUNT] = {
-    &FACE_ASSISTANT, &FACE_HOME, &FACE_CONTROLS, &FACE_TIMER, &FACE_STATUS,
-    &FACE_CONFIRM,   &FACE_SETUP, &FACE_SPIN,    &FACE_DICE,  &FACE_PONG,
+    &FACE_ASSISTANT, &FACE_HOME, &FACE_CONTROLS, &FACE_WIDGETS, &FACE_TIMER, &FACE_STATUS,
+    &FACE_CONFIRM,   &FACE_SETUP, &FACE_SPIN,    &FACE_DICE,    &FACE_PONG,
 };
 
 static lv_obj_t* s_root[F_COUNT];
@@ -126,6 +126,7 @@ static bool sleepAllowed(uint32_t now) {
   if (hal::usbPowered() || hal::batteryPercent() < 0) return false;  // on the charger: stay connected
   if (keepAwake() || hal::micActive() || timersRunning(now)) return false;  // a timer rings on the puck
   if (hub::portalOpen() || picker::isOpen() || overlay::powerOpen()) return false;
+  if (hub::updating()) return false;  // waking is a restart: new firmware would count it as a failed start
   if (s_sleepRetryAt && (int32_t)(now - s_sleepRetryAt) < 0) return false;
   return true;
 }

@@ -2,7 +2,7 @@
 
 Runs the real faces (`main/ui`) and LVGL on the desktop with a pretend board and hub connection. A
 script drives them through every state (Wi-Fi setup, approval, idle, listening, thinking, speaking,
-long answers, errors, music, controls, timers, status, a yes/no question, the picker, a banner) and
+long answers, errors, music, controls, widgets, timers, status, a yes/no question, the picker, a banner) and
 saves what the glass would show: `out/NN_name.png` for each, and `out/sheet.png` with all of them.
 
 ```sh

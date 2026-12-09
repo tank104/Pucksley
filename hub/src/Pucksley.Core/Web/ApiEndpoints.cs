@@ -310,6 +310,21 @@ public static partial class ApiEndpoints
             return Results.Ok();
         });
 
+        // New firmware for a puck (the body: firmware/build/pucksley.bin). It goes over Wi-Fi; the answer
+        // comes once the puck is running it, or says why not (a minute or so).
+        api.MapPost("/pucks/{id}/firmware", async (string id, HttpContext ctx, PuckManager pucks) =>
+        {
+            if (pucks.Session(id) is null) return Results.NotFound(new { ok = false, error = "That puck isn't connected." });
+            if (ctx.Request.ContentLength > FirmwareImage.MaxSize)
+                return Results.BadRequest(new { ok = false, error = $"That's bigger than the puck's app slot ({FirmwareImage.MaxSize / (1024 * 1024)} MB)." });
+            using var body = new MemoryStream();
+            await ctx.Request.Body.CopyToAsync(body, ctx.RequestAborted).ConfigureAwait(false);
+            var result = await pucks.UpdateFirmwareAsync(id, body.ToArray(), ctx.RequestAborted).ConfigureAwait(false);
+            return result.Ok
+                ? Results.Json(new { ok = true, message = result.Message, version = result.Version })
+                : Results.BadRequest(new { ok = false, error = result.Message });
+        });
+
         api.MapPost("/pucks/{id}/listen", (string id, PuckManager pucks) =>
         {
             var s = pucks.Session(id);
@@ -548,6 +563,8 @@ public static partial class ApiEndpoints
         ["charging"] = s?.Charging,
         ["usbPower"] = s?.UsbPower,
         ["firmware"] = s?.Firmware,
+        ["build"] = s?.Build,
+        ["update"] = s?.UpdateStatus,
         ["face"] = s?.Face,
         ["voice"] = s?.Voice.StateName,
         ["directMode"] = s?.DirectMode,

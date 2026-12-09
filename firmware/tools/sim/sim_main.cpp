@@ -1,6 +1,7 @@
 // The face simulator: drives the real faces through a script of PC states and puck gestures, and
 // writes what the glass shows to tools/sim/out/*.png (plus out/sheet.png with all of them).
 #include <lvgl.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -142,6 +143,33 @@ void ctl(int i, const char* id, const char* g, const char* n, CtlKind k, float v
   SET(c.unit, u);
   c.on = on;
   if (i + 1 > g_model.ctlCount) g_model.ctlCount = (uint8_t)(i + 1);
+}
+
+// A widget card as the hub sends it (rows: label, value, tone 0 none / 1 off / 2 on / 3 warm / 4 alert)
+struct Row {
+  const char* label;
+  const char* value;
+  uint8_t tone;
+};
+
+Widget& wdg(int i, const char* title, const char* value, const char* unit, const char* caption, std::initializer_list<Row> rows,
+            const char* ctl = "") {
+  Widget& w = model_widgets()[i];
+  memset(&w, 0, sizeof w);
+  snprintf(w.id, sizeof w.id, "w%d", i);
+  SET(w.title, title);
+  SET(w.value, value);
+  SET(w.unit, unit);
+  SET(w.caption, caption);
+  for (const Row& r : rows) {
+    WidgetRow& row = w.rows[w.nrows++];
+    SET(row.label, r.label);
+    SET(row.value, r.value);
+    row.tone = r.tone;
+  }
+  SET(w.ctl, ctl);
+  if (i + 1 > g_model.wdgCount) g_model.wdgCount = (uint8_t)(i + 1);
+  return w;
 }
 
 }  // namespace
@@ -369,6 +397,52 @@ int main(int argc, char** argv) {
     check("held: twist, twist and hold, back", "status");
     g_lifted = false;
     request("assistant");
+    run(300);
+
+    // on the desk, a finger round the rim: clockwise on through the faces (one every 40°) and never
+    // back half way, anticlockwise back; straight across the middle still goes the way it's dragged
+    auto rim = [](float from, float to) {
+      auto pos = [](float a, int* x, int* y) {
+        *x = CX + (int)lroundf(170 * sinf(a * 3.14159265f / 180));
+        *y = CY - (int)lroundf(170 * cosf(a * 3.14159265f / 180));
+      };
+      int x, y;
+      pos(from, &x, &y);
+      ev(Ev::TouchDown, 0, x, y);
+      const float d = to > from ? 4.0f : -4.0f;
+      for (float a = from + d; to > from ? a <= to : a >= to; a += d) {
+        pos(a, &x, &y);
+        ev(Ev::TouchMove, 0, x, y);
+        run(16);
+      }
+      ev(Ev::TouchUp, 0, x, y);
+      run(100);
+    };
+    ev(Ev::Button);
+    run(400);
+    rim(0, 210);
+    ev(Ev::Button);
+    run(400);
+    check("finger round the rim, clockwise", "spin");
+    ev(Ev::Button);
+    run(400);
+    rim(300, 210);
+    ev(Ev::Button);
+    run(400);
+    check("finger round the rim, anticlockwise", "timer");
+    ev(Ev::Button);
+    run(400);
+    ev(Ev::TouchDown, 0, CX + 120, CY);
+    for (int x = CX + 110; x >= CX - 120; x -= 10) {
+      ev(Ev::TouchMove, 0, x, CY);
+      run(16);
+    }
+    ev(Ev::TouchUp, 0, CX - 120, CY);
+    run(100);
+    ev(Ev::Button);
+    run(400);
+    check("finger straight across the middle", "dice");
+    request("assistant");
   }
   SET(g_model.notifyText, "Your pasta timer is done");
   g_model.notifyKind = NotifyKind::Alert;
@@ -378,12 +452,64 @@ int main(int argc, char** argv) {
   snap("25_banner");
   run(4500);
 
+  // ---- widgets: the pool controller's card, and the spa thermostat with its dial
+  wdg(0, "Pool", "22.9", "\xC2\xB0" "C", "pH 7.4 \xC2\xB7 ORP 715",
+      {{"Pool pump", "75%", 2}, {"Spa pump", "On", 2}, {"Spa heating", "On", 3}, {"Acid dosing", "Off", 1}});
+  ctl(4, "c4", "Heating", "Spa", CtlKind::Num, 39.5f, 15, 39.5f, 0.5f, "\xC2\xB0" "C");
+  Widget& spa = wdg(1, "Spa", "38.7", "\xC2\xB0" "C", "Set", {{"Heating", "Off", 1}, {"Spa pump", "Off", 1}, {"Power", "Peak to 21:00", 0}}, "c4");
+  spa.gauge = true;
+  spa.gmin = 30;
+  spa.gmax = 40;
+  spa.gval = 38.7f;
+  mark(D_WDGS | D_CTLS);
+  request("widgets");
+  run(800);
+  snap("29_widgets_pool");
+  ev(Ev::Swipe, 0, CX, CY, 'l');
+  run(500);
+  snap("30_widgets_spa");
+  turn(-16);
+  run(300);
+  snap("31_widgets_spa_setting");
+  g_model.ctls[4].v = 38.5f;  // the hub confirms it
+  mark(D_CTLV);
+  run(2000);
+  snap("32_widgets_spa_set");
+  // heating, and a pool card that needs a look
+  wdg(1, "Spa", "38.1", "\xC2\xB0" "C", "Set", {{"Heating", "On", 3}, {"Spa pump", "On", 2}}, "c4");
+  Widget& warm = model_widgets()[1];
+  warm.gauge = true;
+  warm.gmin = 30;
+  warm.gmax = 40;
+  warm.gval = 38.1f;
+  mark(D_WDGS);
+  run(300);
+  snap("33_widgets_spa_heating");
+  wdg(0, "Pool", "21.4", "\xC2\xB0" "C", "pH 7.9 \xC2\xB7 ORP 640",
+      {{"Pool pump", "Dry run", 4}, {"Spa pump", "Off", 1}, {"Spa heating", "Off", 1}, {"Acid dosing", "9% left", 4}});
+  mark(D_WDGS);
+  ev(Ev::Swipe, 0, CX, CY, 'r');
+  run(500);
+  snap("34_widgets_pool_alert");
+  ev(Ev::Button);
+  run(500);
+  snap("35_picker_widgets");
+  ev(Ev::LongPress);
+  run(500);
+  request("assistant");
+  run(300);
+
   // ---- the hub goes away
   g_model.linked = false;
   g_model.net = NetState::Connecting;
   mark(D_LINK);
   run(1000);
   snap("26_assistant_offline");
+  request("widgets");
+  run(600);
+  snap("36_widgets_no_hub");
+  request("assistant");
+  run(600);
 
   // ---- no hub, but on Wi-Fi with keys: direct mode, Claude straight from the puck
   g_model.direct = true;
