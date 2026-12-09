@@ -78,6 +78,10 @@ public class SpaHeatTests
         var warned = SpaSummary.Widget(SpaState.Parse(With(o => { o["ok"] = false; o["warning"] = "Run timer not renewed"; })), true, null, Nzdt);
         Assert.Equal(new WidgetRow("Check the spa", "", WidgetTone.Alert), warned.Rows[^1]);
 
+        // as the board answers with heat control switched off: not ok, but nothing to check
+        var off = SpaSummary.Widget(SpaState.Parse(With(o => { o["state"] = "disabled"; o["ok"] = false; o["tariff"]!["period"] = "pre-heat"; })), true, null, Nzdt);
+        Assert.Equal([new WidgetRow("Heating", "Disabled", WidgetTone.Off), new WidgetRow("Spa pump", "Off", WidgetTone.Off), new WidgetRow("Power", "Top-up to 21:00", WidgetTone.None)], off.Rows);
+
         var noReading = SpaSummary.Widget(SpaState.Parse(With(o => { o["state"] = "no_reading"; o["temp_c"] = null; })), true, null, Nzdt);
         Assert.Null(noReading.Value);
         Assert.Null(noReading.Gauge);

@@ -78,7 +78,8 @@ internal static class SpaSummary
             return new PuckWidget { Id = "spa", Title = "Spa", Caption = problem ?? "Waiting for the spa controller" };
         var rows = new List<WidgetRow> { Heating(s), new("Spa pump", s.PumpOn ? "On" : "Off", s.PumpOn ? WidgetTone.On : WidgetTone.Off) };
         if (Power(s, zone) is { } power) rows.Add(new("Power", power, WidgetTone.None));
-        if (!s.Ok && !Alarming(s.State)) rows.Add(new("Check the spa", "", WidgetTone.Alert));
+        // a warning the state row doesn't already show (ok is also false just because control is switched off)
+        if (!s.Ok && s.Warning.Length > 0 && !Alarming(s.State)) rows.Add(new("Check the spa", "", WidgetTone.Alert));
         return new PuckWidget
         {
             Id = "spa",
