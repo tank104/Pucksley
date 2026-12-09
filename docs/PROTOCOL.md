@@ -46,7 +46,8 @@ When both transports are up, the hub prefers Wi-Fi for audio and keeps USB for s
     "bat":87,"chg":false,"usb":true,"ip":"192.168.1.50","rssi":-55,"ssid":"Home","face":"assistant","caps":["mic","spk","video"]}
    ```
    `id` is derived from the chip's MAC and never changes. `token` is what this hub gave the puck
-   last time (empty on first contact).
+   last time (empty on first contact). Firmware from December 2026 adds `build` (the build's
+   `git describe`) and `elf` (the start of its ELF SHA-256, which tells two builds of one commit apart).
 2. Hub → puck, one of:
    - `{"t":"welcome","ok":true,"hub":"MY-PC","hubId":"9f3c…","name":"Kitchen","token":"<token>"}` —
      accepted. The puck stores `token` (and `hubId`) in flash. `name` is the puck's friendly name.
@@ -190,6 +191,27 @@ cards. The face is in the picker only while there are some.
 | `confirm` | H→P | `id`, `text` (≤ 160) | Ask before doing something drastic ("Shut down MY-PC?"). The puck shows Yes/No: turn clockwise for Yes, anticlockwise for No, then tap. |
 | `ans` | P→H | `id`, `ok` bool | The answer. |
 | `confirm_end` | H→P | `id` | Answered elsewhere or timed out. |
+
+## Firmware updates (over Wi-Fi)
+
+```
+hub   {"t":"ota","url":"/clips/3f2a…","size":2172384,"sha":"9c1e…"}     new firmware: fetch it from the hub
+puck  {"t":"ota","s":"start"}
+puck  {"t":"ota","s":"progress","p":40}                                  every 10%
+puck  {"t":"ota","s":"done"}                                              written and checked: restarting into it
+puck  {"t":"ota","s":"failed","m":"the download didn't match its SHA-256"}
+```
+
+- `url` is a path on the hub, which the puck fetches (plain HTTP GET) from the host and port its
+  WebSocket uses; a full `http://` URL works too. The hub serves it as a clip (an unguessable id that
+  lasts 15 minutes). `sha` is the image's SHA-256 in hex; the puck checks it and the size before it
+  switches to the new image.
+- After `done` the puck restarts and says `hello` with the new `build` and `elf`. The new firmware
+  keeps itself once a hub welcomes it, or after 5 minutes on Wi-Fi; with no Wi-Fi in its first 5
+  minutes, or a crash before then, the puck goes back to the firmware before.
+- Wi-Fi only (USB lines are too short for it). The hub's `POST /api/pucks/{id}/firmware` (the image
+  as the body) starts it, checks the image is an ESP32-S3 build of this project first, and answers
+  once the puck is running it.
 
 ## Wi-Fi and hub setup
 

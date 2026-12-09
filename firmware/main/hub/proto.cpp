@@ -368,6 +368,7 @@ void onLine(uint8_t tp, char* line, size_t len) {
       g_model.linkError[0] = 0;
       setWelcomed(tp, true);
       refreshLinked();
+      otaWelcomed();
       hal::logLine("[link] welcomed over %s", tp == TP_USB ? "USB" : tp == TP_WS ? "Wi-Fi" : "?");
       sendBat(true);
       sendNet();
@@ -412,6 +413,11 @@ void onLine(uint8_t tp, char* line, size_t len) {
   if (tp != TP_DIRECT && !welcomed(tp)) return;
 
   if (!strcmp(t, "pong")) return;
+  if (!strcmp(t, "ota")) {
+    // a firmware update, fetched from the hub: Wi-Fi only (USB lines are too short for the message anyway)
+    if (tp == TP_WS) otaStart(doc["url"] | "", doc["size"] | (size_t)0, doc["sha"] | "");
+    return;
+  }
   if (!strcmp(t, "direct")) {
     // keys and settings for talking to Claude without the hub (kept in flash)
     directFromHub(doc["a"] | "", line);
@@ -643,6 +649,7 @@ void begin() {
   directSetTzMin(g_model.tzMin);
   char ssid[33], pass[65];
   g_model.net = storeWifi(ssid, sizeof ssid, pass, sizeof pass) ? NetState::Joining : NetState::NoWifi;
+  otaBootCheck();
   netBegin();
   directBegin();
   model_mark(D_LINK);
@@ -658,6 +665,7 @@ void poll() {
     doneLine(line);
   }
   protoTick(millis());
+  otaTick(millis());
   storePoll();
 }
 

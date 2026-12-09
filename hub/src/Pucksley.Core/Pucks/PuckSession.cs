@@ -41,6 +41,12 @@ public sealed class PuckSession
     // What the puck last told us
     public string DeviceName { get; private set; } = "";
     public string Firmware { get; private set; } = "";
+    /// <summary>The build's <c>git describe</c>, and the start of its ELF SHA-256 (firmware from 2026-12-09 on).</summary>
+    public string Build { get; private set; } = "";
+    public string Elf { get; private set; } = "";
+    public DateTimeOffset HelloAt { get; private set; }
+    /// <summary>A firmware update in progress, in words ("Updating: 40%"); null when there's none.</summary>
+    public string? UpdateStatus { get; private set; }
     public int Battery { get; private set; } = -1;
     public bool Charging { get; private set; }
     public bool UsbPower { get; private set; }
@@ -116,6 +122,9 @@ public sealed class PuckSession
     {
         DeviceName = Str(hello, "name") ?? DeviceName;
         Firmware = Str(hello, "fw") ?? Firmware;
+        Build = Str(hello, "build") ?? Build;
+        Elf = Str(hello, "elf") ?? Elf;
+        HelloAt = DateTimeOffset.UtcNow;
         if (hello["bat"] is JsonValue) Battery = Int(hello, "bat") ?? Battery;
         Charging = Bool(hello, "chg") ?? Charging;
         UsbPower = Bool(hello, "usb") ?? UsbPower;
@@ -205,7 +214,59 @@ public sealed class PuckSession
             case "sleep":
                 _manager.OnSleep(this);
                 break;
+            case "ota":
+                OnUpdateProgress(m);
+                break;
         }
+    }
+
+    // ---- firmware updates (PuckManager.UpdateFirmwareAsync)
+
+    TaskCompletionSource<string?>? _update;
+
+    /// <summary>Starts an update; false if one is running. The task ends with null when the puck wrote it, or why it couldn't.</summary>
+    internal bool TryBeginUpdate(out Task<string?> written)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _update, tcs, null) is not null)
+        {
+            written = Task.FromResult<string?>(null);
+            return false;
+        }
+        UpdateStatus = "Updating: starting";
+        written = tcs.Task;
+        return true;
+    }
+
+    internal void EndUpdate()
+    {
+        Interlocked.Exchange(ref _update, null)?.TrySetResult("the hub stopped waiting");
+        UpdateStatus = null;
+        _manager.StatusChanged();
+    }
+
+    void OnUpdateProgress(JsonObject m)
+    {
+        var state = Str(m, "s");
+        switch (state)
+        {
+            case "start":
+                UpdateStatus = "Updating: downloading";
+                break;
+            case "progress":
+                UpdateStatus = $"Updating: {Int(m, "p") ?? 0}%";
+                break;
+            case "done":
+                UpdateStatus = "Updated: restarting";
+                _update?.TrySetResult(null);
+                break;
+            case "failed":
+                UpdateStatus = null;
+                _update?.TrySetResult(Str(m, "m") ?? "it didn't say why");
+                break;
+        }
+        if (state != "progress") _log.LogInformation("{Puck} firmware update: {State} {Detail}", Name, state, Str(m, "m") ?? "");
+        _manager.StatusChanged();
     }
 
     /// <summary>Ask the person on the puck; false on no, timeout or disconnect.</summary>

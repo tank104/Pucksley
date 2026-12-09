@@ -175,6 +175,13 @@ idf.py -p COM5 flash
 To keep a copy of what's on the board first (all 16 MB):
 `python -m esptool --chip esp32s3 --port COM5 read_flash 0 0x1000000 board-backup.bin`.
 
+**After that, over Wi‑Fi.** A puck on Wi‑Fi takes new firmware through the hub: *Pucks → Update
+firmware…* in the hub's page (pick `firmware/build/pucksley.bin`), or `./scripts/ota.sh [puck]` on
+the hub's machine. The puck downloads it from the hub, checks it, restarts into it, and keeps it
+once the hub welcomes it back; if the new firmware can't get there (no Wi‑Fi for 5 minutes, or a
+crash first), it goes back to the old one. Pucks flashed before 9 December 2026 need one USB flash
+first, for the bootloader that can go back.
+
 ### 3. Get it on Wi‑Fi and approved
 
 - **Plugged into the hub PC by USB:** the hub trusts it straight away, and it appears in the page under
