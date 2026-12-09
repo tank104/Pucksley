@@ -1,6 +1,7 @@
 // The face simulator: drives the real faces through a script of PC states and puck gestures, and
 // writes what the glass shows to tools/sim/out/*.png (plus out/sheet.png with all of them).
 #include <lvgl.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -395,6 +396,52 @@ int main(int argc, char** argv) {
     // home (1) +1 = controls, then +3 = spin... from home: controls, timer, status, spin; back one: status
     check("held: twist, twist and hold, back", "status");
     g_lifted = false;
+    request("assistant");
+    run(300);
+
+    // on the desk, a finger round the rim: clockwise on through the faces (one every 40°) and never
+    // back half way, anticlockwise back; straight across the middle still goes the way it's dragged
+    auto rim = [](float from, float to) {
+      auto pos = [](float a, int* x, int* y) {
+        *x = CX + (int)lroundf(170 * sinf(a * 3.14159265f / 180));
+        *y = CY - (int)lroundf(170 * cosf(a * 3.14159265f / 180));
+      };
+      int x, y;
+      pos(from, &x, &y);
+      ev(Ev::TouchDown, 0, x, y);
+      const float d = to > from ? 4.0f : -4.0f;
+      for (float a = from + d; to > from ? a <= to : a >= to; a += d) {
+        pos(a, &x, &y);
+        ev(Ev::TouchMove, 0, x, y);
+        run(16);
+      }
+      ev(Ev::TouchUp, 0, x, y);
+      run(100);
+    };
+    ev(Ev::Button);
+    run(400);
+    rim(0, 210);
+    ev(Ev::Button);
+    run(400);
+    check("finger round the rim, clockwise", "spin");
+    ev(Ev::Button);
+    run(400);
+    rim(300, 210);
+    ev(Ev::Button);
+    run(400);
+    check("finger round the rim, anticlockwise", "timer");
+    ev(Ev::Button);
+    run(400);
+    ev(Ev::TouchDown, 0, CX + 120, CY);
+    for (int x = CX + 110; x >= CX - 120; x -= 10) {
+      ev(Ev::TouchMove, 0, x, CY);
+      run(16);
+    }
+    ev(Ev::TouchUp, 0, CX - 120, CY);
+    run(100);
+    ev(Ev::Button);
+    run(400);
+    check("finger straight across the middle", "dice");
     request("assistant");
   }
   SET(g_model.notifyText, "Your pasta timer is done");
