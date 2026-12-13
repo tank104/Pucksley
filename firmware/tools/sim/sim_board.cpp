@@ -172,6 +172,7 @@ void closeSetupPortal() {
   log("-> portal close");
 }
 bool portalOpen() { return s_portal; }
+bool updating() { return false; }
 void sleep() { log("-> sleep"); }
 void forgetWifi() {}
 }  // namespace hub

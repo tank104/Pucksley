@@ -178,8 +178,8 @@ public sealed class FakeSpeechPlugin : PuckPlugin<NoSettings>, ISpeechToText, IT
     }
 }
 
-/// <summary>Tools, controls, notifications and a media source for the end-to-end tests.</summary>
-public sealed class HubToolsPlugin : PuckPlugin<NoSettings>, IMediaSourceProvider
+/// <summary>Tools, controls, widgets, notifications and a media source for the end-to-end tests.</summary>
+public sealed class HubToolsPlugin : PuckPlugin<NoSettings>, IMediaSourceProvider, IWidgetProvider
 {
     public override string Id => "hub-tools";
     public override string Name => "Hub tools";
@@ -226,6 +226,26 @@ public sealed class HubToolsPlugin : PuckPlugin<NoSettings>, IMediaSourceProvide
 
     public void SetControlValue(string controlId, double value) => Context.ControlValueChanged(controlId, value);
 
+    /// <summary>The pool card's reading (changed by the tests).</summary>
+    public string PoolValue { get; set; } = "22.9";
+
+    public IReadOnlyList<PuckWidget> GetWidgets() =>
+    [
+        new()
+        {
+            Id = "pool", Title = "Pool", Value = PoolValue, Unit = "°C", Caption = "pH 7.6 · ORP 711",
+            Rows = [new("Pool pump", "75%", WidgetTone.On), new("Spa heating", "On", WidgetTone.Warm)],
+        },
+        // a card with a dial (the kitchen volume control), and a name in a font the puck doesn't have
+        new() { Id = "kitchen", Title = "Tāmaki kitchen", Value = "25", Unit = "%", Caption = "Set", Gauge = new(0, 100, 25), Dial = "kitchen.vol" },
+    ];
+
+    public void SetPoolValue(string value)
+    {
+        PoolValue = value;
+        Context.WidgetsChanged();
+    }
+
     public void SetStatusForTest(string message) => SetStatus(StatusLevel.Ok, message);
 
     /// <summary>Tells the hub what's playing may have changed (it re-reads and pushes it to pucks showing it).</summary>
@@ -250,6 +270,7 @@ public sealed class HubToolsPlugin : PuckPlugin<NoSettings>, IMediaSourceProvide
         Calls.Clear();
         ControlInputs.Clear();
         MediaCommands.Clear();
+        PoolValue = "22.9";
         Playing = new() { Title = "Don’t Stop", Artist = "Tāmaki Five", Playing = true, Volume = 25, Source = "Kitchen" };
     }
 }

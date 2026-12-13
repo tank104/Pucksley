@@ -34,6 +34,9 @@ public interface IPluginContext
     /// <summary>A media source's now-playing state changed (pushes it to pucks showing that source).</summary>
     void NowPlayingChanged(string sourceId);
 
+    /// <summary>The plugin's widgets changed (re-read <see cref="IWidgetProvider.GetWidgets"/>; the pucks get the cards that differ).</summary>
+    void WidgetsChanged();
+
     /// <summary>A banner on the puck(s). <paramref name="puckId"/> null = every puck.</summary>
     Task NotifyAsync(string text, NotifyKind kind = NotifyKind.Info, bool chime = false, string? puckId = null);
 

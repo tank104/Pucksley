@@ -8,7 +8,7 @@ Three layers, each behind a small header:
 |---|---|---|
 | Board | `hal.h` | Display (CO5300 over QSPI) + LVGL port, touch (CST9217), motion (QMI8658: turning, lifting, shaking), buttons, power (AXP2101), sound (ES8311 out, ES7210 mics in). |
 | Connection | `hub.h` | Wi-Fi, mDNS, the WebSocket to the hub, USB serial, the Wi-Fi setup portal, NVS storage, the protocol. |
-| Faces | `ui.h` | LVGL faces: assistant, home, controls, timer, status, confirm, setup, picker, plus toys. |
+| Faces | `ui.h` | LVGL faces: assistant, home, controls, widgets, timer, status, confirm, setup, picker, plus toys. |
 
 `model.h` is the shared state between the connection and the faces: the connection writes it (and
 sets dirty bits), the faces read it.
@@ -56,8 +56,8 @@ connections fit next to Wi-Fi and the display's DMA buffers.
   Docker's or a virtual machine's is no use to it). It looks again when the addresses change and
   every 10 s: a hub started at login is usually running before the network has an address.
 - **PuckManager**: handshake and approval. USB pucks are trusted; Wi‑Fi pucks show a code to approve
-  in the web page, then present a token. It also pushes each puck's settings, controls, timers and the
-  now-playing state of the media source it follows.
+  in the web page, then present a token. It also pushes each puck's settings, controls, widget cards
+  (only the ones that changed), timers and the now-playing state of the media source it follows.
 - **VoiceSession** (one per puck):
   1. Audio arrives into a buffer, and an energy-based voice-activity detector (adaptive noise floor)
      decides when you've stopped talking.

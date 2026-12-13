@@ -76,6 +76,8 @@
 #define LINK_HOST_TIMEOUT_MS 15000
 #define MAX_CONTROLS 16
 #define MAX_TIMERS 4
+#define MAX_WIDGETS 8
+#define MAX_WIDGET_ROWS 4
 
 // ---- palette (RGB888), shared by every face
 #define COL_BG      0x000000

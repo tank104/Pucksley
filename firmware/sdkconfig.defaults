@@ -61,3 +61,8 @@ CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # CONFIG_SPIRAM_MEMTEST is not set
 CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+
+# Firmware updates over Wi-Fi (main/hub/ota.cpp): new firmware has to prove itself (a hub welcomes it,
+# or 5 minutes on Wi-Fi), or the bootloader goes back to the one before. A bootloader setting: it takes
+# one flash over USB (and deleting an old sdkconfig, which keeps its own value)
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

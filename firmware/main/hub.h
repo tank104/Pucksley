@@ -37,6 +37,10 @@ void face(const char* f);                    // the face now showing (only sent 
 void speakerVolume(int v);                   // the person changed it on the puck
 void log(const char* fmt, ...);
 
+// ---- firmware updates over Wi-Fi (hub/ota.cpp): one downloading, or new firmware that hasn't
+// proved itself yet (a hub welcomed it, or 5 minutes on Wi-Fi). The puck stays awake meanwhile.
+bool updating();
+
 // ---- going to sleep (hal::deepSleep comes next)
 // Tells the hub the puck is going to sleep, saves settings still waiting, closes the link and turns
 // Wi-Fi off. Blocks up to ~2 s.

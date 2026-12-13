@@ -29,6 +29,7 @@ internal sealed class PuckRecordingContext(FakePluginContext inner) : IPluginCon
     public void ControlsChanged() => inner.ControlsChanged();
     public void ControlValueChanged(string controlId, double? value = null, bool? on = null, string? text = null) => inner.ControlValueChanged(controlId, value, on, text);
     public void NowPlayingChanged(string sourceId) => inner.NowPlayingChanged(sourceId);
+    public void WidgetsChanged() => inner.WidgetsChanged();
 
     public Task NotifyAsync(string text, NotifyKind kind = NotifyKind.Info, bool chime = false, string? puckId = null)
     {

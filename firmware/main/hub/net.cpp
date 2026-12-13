@@ -4,6 +4,7 @@
 //
 // The WebSocket client runs in a task of its own (esp_websocket_client): its events push incoming
 // lines and speech audio straight into the queues/speaker buffer, and set flags this task acts on.
+#include "esp_app_desc.h"
 #include "../platform.h"
 #include <ArduinoJson.h>
 #include <atomic>
@@ -186,6 +187,8 @@ size_t buildHello(char* buf, size_t len) {
   d["t"] = "hello";
   d["v"] = PUCK_PROTOCOL_VERSION;
   d["fw"] = PUCK_FW_VERSION;
+  d["build"] = esp_app_get_description()->version;  // git describe of the build
+  d["elf"] = buildId();                              // tells two builds of one commit apart
   d["id"] = s_id;
   d["name"] = s_name;
   d["token"] = token;
@@ -900,6 +903,13 @@ void netForgetToken() { storeSetToken(""); }
 void netOpenPortal() { s_openPortal = true; }
 void netClosePortal() { s_closePortal = true; }
 bool netPortalOpen() { return s_portalOpen.load(); }
+bool hubAddress(char* host, size_t len, uint16_t* port) {
+  if (!s_hubHost[0]) return false;
+  snprintf(host, len, "%s", s_hubHost);
+  *port = s_hubPort;
+  return true;
+}
+
 const char* deviceId() { return s_id; }
 const char* deviceName() { return s_name; }
 

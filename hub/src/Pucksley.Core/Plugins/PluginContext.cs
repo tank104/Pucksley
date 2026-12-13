@@ -65,6 +65,8 @@ internal sealed class PluginContext : IPluginContext
 
     public void NowPlayingChanged(string sourceId) => _manager.OnNowPlaying(_host, sourceId);
 
+    public void WidgetsChanged() => _manager.OnWidgetsChanged(_host);
+
     public Task NotifyAsync(string text, NotifyKind kind = NotifyKind.Info, bool chime = false, string? puckId = null) =>
         _manager.Runtime.NotifyAsync(text, kind, chime, puckId);
 

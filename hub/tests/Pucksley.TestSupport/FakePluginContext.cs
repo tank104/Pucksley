@@ -42,6 +42,8 @@ public sealed class FakePluginContext : IPluginContext, IHubInfo
     public ConcurrentQueue<string> NowPlayingChanges { get; } = new();
     public void ControlValueChanged(string controlId, double? value = null, bool? on = null, string? text = null) => ControlValues.Enqueue((controlId, value, on, text));
     public void NowPlayingChanged(string sourceId) => NowPlayingChanges.Enqueue(sourceId);
+    public int WidgetChanges;
+    public void WidgetsChanged() => Interlocked.Increment(ref WidgetChanges);
 
     public Task NotifyAsync(string text, NotifyKind kind = NotifyKind.Info, bool chime = false, string? puckId = null)
     {

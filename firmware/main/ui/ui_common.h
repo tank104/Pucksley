@@ -26,7 +26,7 @@ constexpr float PI_F = 3.14159265f;
 inline lv_color_t rgb(uint32_t c) { return lv_color_hex(c); }
 
 enum FaceId : uint8_t {
-  F_ASSISTANT, F_HOME, F_CONTROLS, F_TIMER, F_STATUS, F_CONFIRM, F_SETUP,
+  F_ASSISTANT, F_HOME, F_CONTROLS, F_WIDGETS, F_TIMER, F_STATUS, F_CONFIRM, F_SETUP,
   F_SPIN, F_DICE, F_PONG,
   F_COUNT,
   F_NONE = 0xFF,
@@ -44,7 +44,7 @@ struct Face {
   void (*tick)(uint32_t now);
 };
 
-extern const Face FACE_ASSISTANT, FACE_HOME, FACE_CONTROLS, FACE_TIMER, FACE_STATUS, FACE_CONFIRM, FACE_SETUP,
+extern const Face FACE_ASSISTANT, FACE_HOME, FACE_CONTROLS, FACE_WIDGETS, FACE_TIMER, FACE_STATUS, FACE_CONFIRM, FACE_SETUP,
     FACE_SPIN, FACE_DICE, FACE_PONG;
 
 // ---- the manager (ui.cpp)

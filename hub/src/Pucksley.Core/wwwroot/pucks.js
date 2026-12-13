@@ -2,7 +2,7 @@
 
 import { h, clear, toast, confirmDialog, fmtAgo, emptyState, callout, spinner, uid } from './dom.js';
 import { icon } from './icons.js';
-import { get, put, post, del, enc } from './api.js';
+import { get, put, post, del, enc, request } from './api.js';
 import { store, on, refreshStatus } from './store.js';
 import { createForm, rangeControl, choiceControl } from './forms.js';
 import { puckOrb, setOrb, puckState, signalInfo, signalBars, batteryText, batteryIcon, faceName, transportBadges, awayText, pendingBanner, howToConnect, puckHubUrl } from './components.js';
@@ -138,6 +138,35 @@ function createPuckCard(initial) {
   }
   loadSettings();
 
+  // ---- new firmware over Wi-Fi: the hub hands the image to the puck and answers once it runs it
+  const fwInput = h('input', { type: 'file', accept: '.bin', hidden: true, 'aria-label': 'Firmware image' });
+  const fwBtn = h('button', { type: 'button', class: 'btn btn-sm' }, icon('package', { size: 15 }), 'Update firmware…');
+  const fwNote = h('p', { class: 'muted small' });
+  let fwBusy = false;
+  fwBtn.addEventListener('click', () => fwInput.click());
+  fwInput.addEventListener('change', async () => {
+    const file = fwInput.files?.[0];
+    fwInput.value = '';
+    if (!file) return;
+    fwBusy = true;
+    fwBtn.disabled = true;
+    fwNote.textContent = `Sending ${file.name} to ${p.name}…`;
+    try {
+      const r = await request('POST', `/api/pucks/${enc(id)}/firmware`, { body: await file.arrayBuffer(), timeout: 6 * 60 * 1000 });
+      toast(r?.message || 'Updated.', 'ok', 5000);
+    } catch (err) {
+      toast(err.message, 'error', 8000);
+    } finally {
+      fwBusy = false;
+      update(p);
+    }
+  });
+  const fwSection = h('div', { class: 'section section-plain' },
+    h('h3', { class: 'section-title' }, 'Firmware'),
+    h('p', { class: 'muted small' }, 'Build it (firmware/build/pucksley.bin) and send it here: the puck fetches it over Wi-Fi, restarts into it, and goes back to the old one if the new one can’t reach the hub.'),
+    h('div', { class: 'try-more' }, fwBtn, fwInput),
+    fwNote);
+
   const forgetBtn = h('button', { type: 'button', class: 'btn btn-danger btn-sm' }, icon('trash', { size: 15 }), 'Forget this puck');
   forgetBtn.addEventListener('click', async () => {
     const ok = await confirmDialog({
@@ -169,6 +198,7 @@ function createPuckCard(initial) {
           tryForm,
           h('div', { class: 'try-more' }, listenBtn)),
         wifiSection,
+        fwSection,
         h('div', { class: 'puck-danger' }, forgetBtn)),
       h('div', { class: 'puck-col puck-settings' },
         h('h3', { class: 'section-title' }, 'Settings'),
@@ -194,12 +224,17 @@ function createPuckCard(initial) {
       rows.push(fact('Screen', faceName(p.face)));
       rows.push(fact('Media', p.mediaSource || 'Nothing to follow yet'));
       if (p.directMode) rows.push(fact('Without the hub', p.directMode === 'Off' ? 'Off (set it up on the Assistant page)' : p.directMode));
-      rows.push(fact('Firmware', p.firmware || '—'));
+      rows.push(fact('Firmware', [p.firmware, p.build].filter(Boolean).join(' · ') || '—'));
     } else {
       rows.push(fact(p.asleep ? 'Went to sleep' : 'Last seen', fmtAgo(p.lastSeen)));
     }
     rows.push(fact('Device', h('span', null, p.deviceName || '—', ' ', h('code', { class: 'muted small' }, p.id))));
     facts.replaceChildren(...rows.flat());
+
+    const onWifi = p.connected && (p.transports || []).includes('wifi');
+    fwBtn.disabled = fwBusy || !onWifi;
+    if (p.update) fwNote.textContent = p.update;
+    else if (!fwBusy) fwNote.textContent = onWifi ? '' : 'The puck has to be connected over Wi-Fi.';
 
     sayInput.disabled = !p.connected;
     sayBtn.disabled = !p.connected;

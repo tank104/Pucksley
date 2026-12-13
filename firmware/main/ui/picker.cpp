@@ -1,6 +1,6 @@
 // The picker: the side button brings it up over any face. Turn through the faces (one every 24°,
-// stopping at the ends) or drag a finger across them, tap or press the button to open one, hold
-// to back out.
+// stopping at the ends), run a finger round the rim like a dial, or drag one across; tap or press
+// the button to open one, hold to back out.
 //
 // Held in the hand it can't be spun on its own axis, so there it goes by the twist of the wrist
 // instead (hal::heldDial: which way down is on the screen): twist it and back for one face, keep it
@@ -14,6 +14,16 @@ namespace picker {
 
 static constexpr float STEP_DEG = 24.0f;
 static constexpr int STEP_PX = 70;  // a finger dragged this far moves one face
+
+// A finger going round the rim turns the choice like the dial (clockwise: the next face); one
+// dragged across goes the way it goes (left or up: the next). Which it is gets settled once the
+// finger has moved a little, and kept until it lifts: a circle changes direction all the way
+// round, so reading each move as a straight line sent the choice back half way round.
+static constexpr int DECIDE_PX = 16;            // moved this far: settle which it is
+static constexpr float WHEEL_MIN_R = 90.0f;     // round the rim: it started at least this far out...
+static constexpr float WHEEL_TANGENT = 0.6f;    // ...moving mostly round the middle, not toward it (sine of the angle)
+static constexpr float WHEEL_STEP_DEG = 40.0f;  // this far round: one face
+static constexpr float WHEEL_FLICK_DEG = 10.0f; // a quick flick round, too short for a step: still one
 
 // Held: a joystick, not a dial (a wrist only twists so far, and there are eight faces)
 static constexpr float TWIST_STEP_DEG = 16.0f;  // twisted this far from where it rests: one face
@@ -48,6 +58,10 @@ static int16_t s_downX = 0, s_downY = 0;
 static int s_touchFar2 = 0;               // furthest it got from where it went down (px²)
 static uint32_t s_downAt = 0;
 static uint32_t s_looseTapAt = 0;         // a press that wasn't quite a Tap ended here (0 = none)
+enum class Drag : uint8_t { Undecided, Line, Wheel };
+static Drag s_drag = Drag::Undecided;
+static float s_wheelAng = 0;              // where the finger is round the middle (degrees, clockwise from 12)
+static float s_wheelAcc = 0;              // turned since the last step
 
 // twisting it, held
 static bool s_twistOn = false;            // have a resting angle
@@ -84,6 +98,7 @@ static void buildList() {
   s_items[s_n++] = F_ASSISTANT;
   s_items[s_n++] = F_HOME;
   if (g_model.ctlCount > 0) s_items[s_n++] = F_CONTROLS;
+  if (g_model.wdgCount > 0) s_items[s_n++] = F_WIDGETS;
   s_items[s_n++] = F_TIMER;
   s_items[s_n++] = F_STATUS;
   s_items[s_n++] = F_SPIN;
@@ -158,6 +173,21 @@ static void choose() {
   pickerChose(f);
 }
 
+// Clockwise degrees from 12 o'clock, round the middle of the screen
+static float rimAngle(int x, int y) { return atan2f((float)(x - CX), (float)(CY - y)) * 180.0f / PI_F; }
+
+// Settles whether the finger is going round the rim or across, from its first few pixels
+static void decideDrag(int16_t x, int16_t y) {
+  const float dx = x - s_downX, dy = y - s_downY;
+  if (dx * dx + dy * dy < DECIDE_PX * DECIDE_PX) return;
+  const float rx = s_downX - CX, ry = s_downY - CY;
+  const float r = sqrtf(rx * rx + ry * ry);
+  const float sinA = r > 0 ? fabsf(rx * dy - ry * dx) / (r * sqrtf(dx * dx + dy * dy)) : 0;
+  s_drag = r >= WHEEL_MIN_R && sinA >= WHEEL_TANGENT ? Drag::Wheel : Drag::Line;
+  s_wheelAng = rimAngle(s_downX, s_downY);
+  s_wheelAcc = 0;
+}
+
 static void noteTouchAt(int16_t x, int16_t y) {
   const int dx = x - s_downX, dy = y - s_downY;
   if (dx * dx + dy * dy > s_touchFar2) s_touchFar2 = dx * dx + dy * dy;
@@ -184,9 +214,27 @@ void input(const InputEvent& e) {
       s_touchFar2 = 0;
       s_downAt = e.ms;
       s_looseTapAt = 0;
+      s_drag = Drag::Undecided;
+      s_wheelAcc = 0;
       break;
     case Ev::TouchMove: {
       noteTouchAt(e.x, e.y);
+      if (s_drag == Drag::Undecided) decideDrag(e.x, e.y);
+      if (s_drag == Drag::Undecided) break;
+      if (s_drag == Drag::Wheel) {
+        const int rx = e.x - CX, ry = e.y - CY;
+        if (rx * rx + ry * ry < 30 * 30) break;  // too near the middle to tell which way it's going round
+        const float a = rimAngle(e.x, e.y);
+        s_wheelAcc += angleDiff(a, s_wheelAng);
+        s_wheelAng = a;
+        while (fabsf(s_wheelAcc) >= WHEEL_STEP_DEG) {
+          const int dir = s_wheelAcc > 0 ? 1 : -1;
+          s_wheelAcc -= dir * WHEEL_STEP_DEG;
+          s_touchStepped = true;
+          if (!step(dir)) s_wheelAcc = 0;  // at an end: it stops, it doesn't wind up
+        }
+        break;
+      }
       // A finger dragged across: left or up is the next face, right or down the one before
       // (whichever way it moved most). A drag never counts as a tap, so nothing opens.
       const int dx = e.x - s_dragX, dy = e.y - s_dragY;
@@ -210,7 +258,12 @@ void input(const InputEvent& e) {
     case Ev::Swipe:
       // A flick too short or quick to drag a whole step still moves one (the same way as a drag)
       s_looseTapAt = 0;
-      if (!s_touchStepped) step(e.dir == 'l' || e.dir == 'u' ? 1 : -1);
+      if (s_touchStepped) break;
+      if (s_drag == Drag::Wheel) {
+        if (fabsf(s_wheelAcc) >= WHEEL_FLICK_DEG) step(s_wheelAcc > 0 ? 1 : -1);
+      } else {
+        step(e.dir == 'l' || e.dir == 'u' ? 1 : -1);
+      }
       break;
     case Ev::Tap:
     case Ev::Button:
@@ -308,6 +361,19 @@ void drawGlyph(FaceId f, lv_obj_t* p, float k) {
       arcSpan(a, 210, 400);
       lv_obj_t* n = label(p, &nunito_28, COL_WHITE, "21");
       center(n, 0, 0);
+      break;
+    }
+    case F_WIDGETS: {
+      // a reading over two states
+      lv_obj_t* n = label(p, &nunito_40, COL_WHITE, "23\xC2\xB0");
+      center(n, 0, -S(34));
+      const uint32_t tones[2] = {COL_GREEN, COL_CLAUDE};
+      for (int i = 0; i < 2; i++) {
+        lv_obj_t* d = circle(p, S(14), tones[i]);
+        center(d, -S(46), S(20) + i * S(30));
+        lv_obj_t* bar = box(p, S(72), S(10), COL_GREY2, LV_RADIUS_CIRCLE);
+        center(bar, S(10), S(20) + i * S(30));
+      }
       break;
     }
     case F_TIMER: {

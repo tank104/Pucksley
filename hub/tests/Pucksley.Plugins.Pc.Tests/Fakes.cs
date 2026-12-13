@@ -149,6 +149,7 @@ internal sealed class RecordingContext(FakePluginContext inner) : IPluginContext
 
     public void ControlValueChanged(string controlId, double? value = null, bool? on = null, string? text = null) => ControlValues.Enqueue((controlId, value));
     public void NowPlayingChanged(string sourceId) => NowPlayingChanges.Enqueue(sourceId);
+    public void WidgetsChanged() { }
     public void ControlsChanged() => Interlocked.Increment(ref _controlsChanged);
 
     public ILogger Log => inner.Log;

@@ -55,9 +55,9 @@ public sealed class HubHandshakeTests(HubFixture hub) : HubTestBase(hub)
         (await Hub.PostJsonAsync($"api/pucks/{puck.Id}/approve", new JsonObject { ["name"] = "Kitchen", ["room"] = "Kitchen" })).EnsureSuccessStatusCode();
 
         var frames = await puck.CollectUntilAsync(f => f.Type == "state");
-        Assert.Equal(["welcome", "time", "cfg", "ctls", "ctl", "ctl", "ctl", "direct", "state"], frames.Select(f => f.Type));
+        Assert.Equal(["welcome", "time", "cfg", "ctls", "ctl", "ctl", "ctl", "wdgs", "wdg", "wdg", "direct", "state"], frames.Select(f => f.Type));
         // no engine a puck could call itself: direct mode is off (and any old keys get wiped)
-        Assert.Equal("off", S(frames[7].Json!, "a"));
+        Assert.Equal("off", S(frames[10].Json!, "a"));
 
         var welcome = frames[0].Json!;
         Assert.True(welcome["ok"]!.GetValue<bool>());
@@ -88,7 +88,7 @@ public sealed class HubHandshakeTests(HubFixture hub) : HubTestBase(hub)
         Assert.Equal(("c2", "act"), (S(frames[6].Json!, "id"), S(frames[6].Json!, "k")));
 
         // What's playing, folded into the puck's font (curly apostrophe, macron)
-        var state = frames[8].Json!;
+        var state = frames[11].Json!;
         Assert.Equal(("Don't Stop", "Tamaki Five", "Kitchen"), (S(state, "title"), S(state, "artist"), S(state, "src")));
         Assert.True(state["play"]!.GetValue<bool>());
         Assert.Equal(25, state["vol"]!.GetValue<int>());

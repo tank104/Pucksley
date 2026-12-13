@@ -12,6 +12,17 @@ idf.py -p COM5 flash           # hold BOOT while plugging in if it won't enter d
 `sdkconfig.defaults` only fills in a fresh `sdkconfig`: after it changes, delete `sdkconfig` (it's
 generated, not checked in) before building, or the new settings won't take.
 
+After the first USB flash, updates can go over Wi‑Fi through the hub (`hub/ota.cpp`):
+
+```bash
+idf.py build && ../scripts/ota.sh [puck name]   # the hub on this machine; PUCKSLEY_HUB for another
+```
+
+The image goes to the other app slot (`partitions.csv` has two). New firmware keeps itself once a
+hub welcomes it, or after 5 minutes on Wi‑Fi; with no Wi‑Fi in its first 5 minutes, or a crash
+before then, it goes back to the one before (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, a bootloader
+setting: that one takes a USB flash). Until it's kept, the puck doesn't deep-sleep.
+
 The native USB port carries the hub protocol (one JSON message per line), so ESP-IDF's own logs go to
 UART0 instead. The board layer's own messages are kept and sent to the hub's log once it connects,
 and `{"t":"diag"}` sent to the COM port answers with a line of board state, even before the puck is

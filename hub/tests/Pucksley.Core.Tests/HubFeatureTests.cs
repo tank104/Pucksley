@@ -43,6 +43,44 @@ public sealed class HubFeatureTests(HubFixture hub) : HubTestBase(hub)
     }
 
     [Fact]
+    public async Task Widgets_follow_the_controls_with_a_dial_as_a_control_short_id()
+    {
+        await using var puck = await Hub.ConnectAsync();
+        await puck.HelloAsync(name: "Puck-WDG");
+        var welcome = await puck.WaitForAsync("welcome");
+        if (welcome["ok"]?.GetValue<bool>() != true) (await Hub.PostJsonAsync($"api/pucks/{puck.Id}/approve")).EnsureSuccessStatusCode();
+        var all = await puck.CollectUntilAsync(f => f.Type == "state");
+        var cards = all.Where(f => f.Type is "wdgs" or "wdg").Select(f => f.Json!).ToList();
+        Assert.Equal(2, cards[0]["n"]!.GetValue<int>());
+
+        var pool = cards[1];
+        Assert.Equal(("w0", "Pool", "22.9", "°C", "pH 7.6 · ORP 711"), (S(pool, "id"), S(pool, "g"), S(pool, "v"), S(pool, "u"), S(pool, "cap")));
+        Assert.Equal("""[["Pool pump","75%",2],["Spa heating","On",3]]""", pool["rows"]!.ToJsonString());
+        Assert.Null(pool["ctl"]);
+        Assert.Null(pool["gauge"]);
+
+        var kitchen = cards[2];
+        Assert.Equal(("w1", "Tamaki kitchen", "c0"), (S(kitchen, "id"), S(kitchen, "g"), S(kitchen, "ctl")));
+        Assert.Equal("[0,100,25]", kitchen["gauge"]!.ToJsonString());
+
+        // told nothing changed, the hub sends nothing
+        Hub.Tools.SetPoolValue("22.9");
+        var frames = await puck.DrainAsync(TimeSpan.FromMilliseconds(300));
+        Assert.DoesNotContain(frames, f => f.Type is "wdg" or "wdgs");
+    }
+
+    [Fact]
+    public async Task A_changed_widget_sends_only_that_card()
+    {
+        await using var puck = await Hub.ConnectApprovedAsync();
+        Hub.Tools.SetPoolValue("23.4");
+        var card = await puck.WaitForAsync("wdg");
+        Assert.Equal((0, "23.4"), (card["i"]!.GetValue<int>(), S(card, "v")));
+        var more = await puck.DrainAsync(TimeSpan.FromMilliseconds(300));
+        Assert.DoesNotContain(more, f => f.Type is "wdg" or "wdgs");
+    }
+
+    [Fact]
     public async Task A_plugin_notification_reaches_the_puck_in_its_font()
     {
         await using var puck = await Hub.ConnectApprovedAsync();
