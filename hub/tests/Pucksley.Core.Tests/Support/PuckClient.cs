@@ -127,11 +127,11 @@ public sealed class PuckClient : IAsyncDisposable
         }
     }
 
-    public Task HelloAsync(string? token = null, string name = "Puck-TEST") => SendAsync(new JsonObject
+    public Task HelloAsync(string? token = null, string name = "Puck-TEST", string[]? caps = null) => SendAsync(new JsonObject
     {
         ["t"] = "hello", ["v"] = 1, ["fw"] = "0.1.0", ["id"] = Id, ["name"] = name, ["token"] = token ?? Token ?? "",
         ["bat"] = 87, ["chg"] = false, ["usb"] = true, ["ip"] = "192.168.1.50", ["rssi"] = -55, ["ssid"] = "Home",
-        ["face"] = "assistant", ["caps"] = new JsonArray("mic", "spk"),
+        ["face"] = "assistant", ["caps"] = new JsonArray((caps ?? ["mic", "spk"]).Select(c => (JsonNode?)c).ToArray()),
     });
 
     public Task TalkAsync(string action, string? via = null)

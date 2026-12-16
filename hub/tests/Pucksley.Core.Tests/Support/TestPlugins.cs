@@ -98,6 +98,32 @@ public sealed class AgentToolsPlugin : PuckPlugin<NoSettings>
     public void RaiseToolsChanged() => Context.ToolsChanged();
 }
 
+/// <summary>
+/// A talking face for the end-to-end tests: off (not ready) unless a test says so, so replies stay
+/// plain audio; it counts the hub's calls to get ready.
+/// </summary>
+public sealed class FakeFacePlugin : PuckPlugin<NoSettings>, ITalkingFace
+{
+    public override string Id => "fake-face";
+    public override string Name => "Fake face";
+    public override string Description => "A test talking face.";
+
+    public volatile bool Ready;
+    int _prepared;
+    public int Prepared => Volatile.Read(ref _prepared);
+
+    public bool IsReady => Ready;
+    public void Prepare() => Interlocked.Increment(ref _prepared);
+
+    public Task<ITalkingFaceTurn> BeginTurnAsync(CancellationToken cancel) => throw new PluginException("The fake face doesn't speak");
+
+    public void Reset()
+    {
+        Ready = false;
+        Interlocked.Exchange(ref _prepared, 0);
+    }
+}
+
 /// <summary>Speech for the end-to-end tests: a fixed transcript, and a short 24 kHz tone per sentence.</summary>
 public sealed class FakeSpeechPlugin : PuckPlugin<NoSettings>, ISpeechToText, ITextToSpeech, IDirectSpeechToText, IDirectTextToSpeech
 {
