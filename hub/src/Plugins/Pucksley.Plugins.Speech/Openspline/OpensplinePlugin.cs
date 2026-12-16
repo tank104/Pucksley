@@ -29,6 +29,10 @@ public sealed class OpensplineSettings
     [Setting("Stop command", Order = 6, Advanced = true, Placeholder = "wsl.exe -d Ubuntu-24.04 -- pkill -f openspline_server",
         Help = "Stops Openspline however it was started (say, by the hub before it restarted), so one that gets stuck can be restarted by itself or with the Restart button. Empty: only an Openspline the hub started can be restarted.")]
     public string StopCommand { get; set; } = "";
+
+    [Setting("Unload when unused (minutes)", Order = 4,
+        Help = "Stops Openspline after this many minutes without the face being used, freeing the GPU (about 6 GB of its memory) for other work. It starts again by itself the next time Pucksley speaks, which then takes a little longer. Needs the start command. 0: keep it running.")]
+    public int IdleUnloadMinutes { get; set; } = 15;
 }
 
 /// <summary>
@@ -43,6 +47,13 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
     Process? _service;   // Openspline, when this plugin started it
     CancellationTokenSource? _pendingStop;
     DateTime? _busySince;   // when Openspline started saying it has no free worker
+    readonly SemaphoreSlim _starting = new(1, 1);   // one start of Openspline at a time
+    readonly IdleUnload _idle;
+
+    public OpensplinePlugin()
+    {
+        _idle = new IdleUnload(SleepServiceAsync, WakeServiceAsync);
+    }
 
     public override string Id => "openspline";
     public override string Name => "Talking face (Openspline)";
@@ -50,7 +61,8 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
         "Gives Pucksley an animated face on the puck while it speaks, generated live by Openspline on a PC with an NVIDIA GPU. Without it, the puck keeps its usual face.";
     public override string Icon => "tool";
 
-    public bool IsReady => _session is { IsOpen: true };
+    /// <summary>Connected, or asleep (stopped for being unused) and able to start again when a reply comes.</summary>
+    public bool IsReady => _session is { IsOpen: true } || (_idle.IsAsleep && !string.IsNullOrWhiteSpace(Settings.StartCommand));
 
     public override void Initialize(IPluginContext context)
     {
@@ -66,7 +78,8 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
         _keeper?.Cancel();
         _keeper = new CancellationTokenSource();
         var token = _keeper.Token;
-        SetStatus(StatusLevel.Idle, "Connecting to Openspline…");
+        if (_idle.IsAsleep) SetAsleepStatus();
+        else SetStatus(StatusLevel.Idle, "Connecting to Openspline…");
         _ = Task.Run(() => KeepConnectedAsync(token), CancellationToken.None);
         return Task.CompletedTask;
     }
@@ -85,6 +98,7 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
 
     protected override void OnSettingsApplied()
     {
+        _idle.After = Settings.IdleUnloadMinutes > 0 ? TimeSpan.FromMinutes(Settings.IdleUnloadMinutes) : null;
         // A new portrait or address: start again with them
         _ = CloseAsync();
     }
@@ -95,7 +109,10 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
         var wait = TimeSpan.FromSeconds(5);
         while (!cancel.IsCancellationRequested)
         {
-            if (_session is not { IsOpen: true })
+            // Asleep for being unused: left stopped until a reply wakes it
+            if (_idle.IsAsleep) wait = TimeSpan.FromSeconds(5);
+            else if (CanRestart && await SleepIfIdleAsync(cancel).ConfigureAwait(false)) continue;
+            else if (_session is not { IsOpen: true })
             {
                 try
                 {
@@ -152,6 +169,13 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
     /// to say it's ready (loading the models takes a while). True once it answers.
     /// </summary>
     async Task<bool> StartServiceAsync(CancellationToken cancel)
+    {
+        await _starting.WaitAsync(cancel).ConfigureAwait(false);
+        try { return await StartServiceOnceAsync(cancel).ConfigureAwait(false); }
+        finally { _starting.Release(); }
+    }
+
+    async Task<bool> StartServiceOnceAsync(CancellationToken cancel)
     {
         var command = Settings.StartCommand?.Trim() ?? "";
         if (command.Length == 0) return false;
@@ -218,9 +242,25 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
         _busySince = null;
         await CloseAsync().ConfigureAwait(false);
         SetStatus(StatusLevel.Idle, "Restarting Openspline…");
-        StopService();
+        await StopServiceAsync(cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Stops Openspline and waits until it has gone: the copy this plugin started, politely (it frees the
+    /// GPU and ends its worker itself), and with the stop command when there's no copy of ours or it
+    /// still answers afterwards (say, one the hub started before it restarted).
+    /// </summary>
+    async Task StopServiceAsync(CancellationToken cancel)
+    {
+        var own = Interlocked.Exchange(ref _service, null);
+        if (own is not null)
+        {
+            bool polite = await GracefulStop.StopAsync(own, TimeSpan.FromSeconds(20), cancel).ConfigureAwait(false);
+            Log.LogInformation(polite ? "Openspline: stopped it" : "Openspline: it didn't stop when asked, so it was killed");
+            own.Dispose();
+        }
         var stop = Settings.StopCommand?.Trim() ?? "";
-        if (stop.Length > 0)
+        if (stop.Length > 0 && (own is null || await AnsweringAsync(cancel).ConfigureAwait(false)))
         {
             try
             {
@@ -243,19 +283,88 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
             }
         }
         // Gone once it stops answering (or 20 s)
-        var ready = new Uri(new Uri(Settings.Url.Trim().TrimEnd('/') + "/"), "readyz");
-        for (int i = 0; i < 20 && !cancel.IsCancellationRequested; i++)
+        for (int i = 0; i < 20 && await AnsweringAsync(cancel).ConfigureAwait(false); i++)
         {
-            try
-            {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                cts.CancelAfter(TimeSpan.FromSeconds(2));
-                using var _ = await Context.Http.GetAsync(ready, cts.Token).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { break; }
             try { await Task.Delay(1000, cancel).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
+    }
+
+    /// <summary>Whether Openspline answers at all (ready or not).</summary>
+    async Task<bool> AnsweringAsync(CancellationToken cancel)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+            using var _ = await Context.Http.GetAsync(new Uri(new Uri(Settings.Url.Trim().TrimEnd('/') + "/"), "readyz"), cts.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or UriFormatException) { return false; }
+    }
+
+    // ---------------------------------------------------------------- unloading when unused
+
+    /// <summary>Unused for the set time (and nothing playing): stops Openspline to free the GPU.</summary>
+    async Task<bool> SleepIfIdleAsync(CancellationToken cancel)
+    {
+        try { return await _idle.SleepIfIdleAsync(cancel).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    async Task SleepServiceAsync(CancellationToken cancel)
+    {
+        Log.LogInformation("Openspline: unused for {Minutes} min, stopping it to free the GPU", Settings.IdleUnloadMinutes);
+        SetStatus(StatusLevel.Idle, "Unused for a while: stopping Openspline to free the GPU…");
+        _busySince = null;
+        await CloseAsync().ConfigureAwait(false);
+        await StopServiceAsync(cancel).ConfigureAwait(false);
+        SetAsleepStatus();
+    }
+
+    void SetAsleepStatus() =>
+        SetStatus(StatusLevel.Ok, $"Asleep: stopped after {Settings.IdleUnloadMinutes} min unused, so the GPU is free. It starts again when Pucksley next speaks.");
+
+    /// <summary>
+    /// Starts Openspline again after it slept and opens the avatar session (the keeper leaves it
+    /// alone meanwhile, so this is the only start); throws if it can't.
+    /// </summary>
+    async Task WakeServiceAsync()
+    {
+        var cancel = _keeper?.Token ?? CancellationToken.None;
+        var clock = Stopwatch.StartNew();
+        Log.LogInformation("Openspline: waking it");
+        SetStatus(StatusLevel.Idle, "Waking Openspline (loading its models)…");
+        try
+        {
+            try
+            {
+                await ConnectAsync(cancel).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is HttpRequestException or System.Net.WebSockets.WebSocketException)
+            {
+                // Not running (as expected): start it, wait until it's ready, then connect
+                if (!await StartServiceAsync(cancel).ConfigureAwait(false))
+                    throw new PluginException("Openspline didn't start again: see the plugin's status");
+                await ConnectAsync(cancel).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e)
+        {
+            Log.LogWarning("Openspline: couldn't wake it: {Message}", e.Message);
+            throw;
+        }
+        Log.LogInformation("Openspline: awake again in {Seconds:0.0} s", clock.Elapsed.TotalSeconds);
+        SetStatus(StatusLevel.Ok, $"Ready: avatar {_session!.Id[..8]}");
+    }
+
+    /// <summary>Someone started talking to the puck: if Openspline is asleep, start waking it now, while they speak.</summary>
+    public void Prepare()
+    {
+        _idle.Touch();
+        if (!_idle.IsAsleep || string.IsNullOrWhiteSpace(Settings.StartCommand)) return;
+        _ = _idle.WakeAsync(CancellationToken.None).ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
     }
 
     public override IReadOnlyList<PluginAction> GetActions() =>
@@ -264,6 +373,11 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
     public override async Task<ActionResult> RunActionAsync(string actionId, IReadOnlyDictionary<string, string> input, CancellationToken cancel)
     {
         if (actionId != "restart") return new ActionResult("Unknown action", false);
+        if (_idle.IsAsleep && !string.IsNullOrWhiteSpace(Settings.StartCommand))
+        {
+            Prepare();
+            return new ActionResult("Openspline was asleep (unused): starting it again, the face is back in about half a minute.");
+        }
         if (!CanRestart)
             return new ActionResult(string.IsNullOrWhiteSpace(Settings.StartCommand)
                 ? "Set a start command first, so the hub can start Openspline again."
@@ -446,10 +560,47 @@ public sealed class OpensplinePlugin : PuckPlugin<OpensplineSettings>, ITalkingF
         await OpensplineSession.EndAsync(url, Context.Http, id, token).ConfigureAwait(false);
     }
 
-    public Task<ITalkingFaceTurn> BeginTurnAsync(CancellationToken cancel)
+    /// <summary>Starts a reply; if Openspline is asleep, wakes it first and waits until it's ready.</summary>
+    public async Task<ITalkingFaceTurn> BeginTurnAsync(CancellationToken cancel)
     {
-        var s = _session;
-        if (s is not { IsOpen: true }) throw new PluginException("Openspline isn't connected");
-        return Task.FromResult<ITalkingFaceTurn>(s.BeginTurn());
+        var use = _idle.Use();   // in use from now: it doesn't go to sleep under this reply
+        try
+        {
+            try { await _idle.WakeAsync(cancel).ConfigureAwait(false); }
+            catch (Exception e) when (e is not (OperationCanceledException or PluginException))
+            {
+                throw new PluginException($"Openspline didn't wake: {e.Message}", e);
+            }
+            var s = _session;
+            if (s is not { IsOpen: true }) throw new PluginException("Openspline isn't connected");
+            return new TrackedTurn(s.BeginTurn(), _idle, use);
+        }
+        catch
+        {
+            use.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>A reply that keeps Openspline awake while it lasts and counts its speech as use.</summary>
+    sealed class TrackedTurn(ITalkingFaceTurn turn, IdleUnload idle, IDisposable use) : ITalkingFaceTurn
+    {
+        public Task SendAudioAsync(ReadOnlyMemory<short> pcm, int sampleRate, CancellationToken cancel)
+        {
+            idle.Touch();
+            return turn.SendAudioAsync(pcm, sampleRate, cancel);
+        }
+
+        public Task EndAsync(CancellationToken cancel) => turn.EndAsync(cancel);
+
+        public IAsyncEnumerable<FaceMedia> ReadAsync(CancellationToken cancel) => turn.ReadAsync(cancel);
+
+        public Task InterruptAsync() => turn.InterruptAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            try { await turn.DisposeAsync().ConfigureAwait(false); }
+            finally { use.Dispose(); }
+        }
     }
 }

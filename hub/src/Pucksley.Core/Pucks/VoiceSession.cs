@@ -215,6 +215,8 @@ public sealed class VoiceSession
             gen = ++_listenGen;
         }
         _puck.Send(new JsonObject { ["t"] = "ai", ["s"] = "listening" });
+        // A talking face that stopped while unused starts again while the person speaks
+        if (_puck.CanShowVideo) _speech.Face?.Prepare();
         if (v.LiveRecognition && _speech.Stt is IStreamingSpeechToText live) _ = OpenStreamAsync(live, gen);
     }
 

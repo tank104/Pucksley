@@ -38,6 +38,7 @@ public sealed class HubFixture : IAsyncLifetime
     public HubEvents Events => App.Services.GetRequiredService<HubEvents>();
     public FakeSpeechPlugin Speech => (FakeSpeechPlugin)Plugins.Find("fake-speech")!.Plugin;
     public FakeLiveSpeechPlugin LiveSpeech => (FakeLiveSpeechPlugin)Plugins.Find("fake-live-speech")!.Plugin;
+    public FakeFacePlugin Face => (FakeFacePlugin)Plugins.Find("fake-face")!.Plugin;
     public HubToolsPlugin Tools => (HubToolsPlugin)Plugins.Find("hub-tools")!.Plugin;
 
     public async Task InitializeAsync()
@@ -53,6 +54,7 @@ public sealed class HubFixture : IAsyncLifetime
             s.HubName = "TEST-HUB";
             s.Plugins["fake-speech"] = new PluginState { Enabled = true };
             s.Plugins["fake-live-speech"] = new PluginState { Enabled = true };
+            s.Plugins["fake-face"] = new PluginState { Enabled = true };
             s.Plugins["hub-tools"] = new PluginState { Enabled = true };
         });
 
@@ -83,6 +85,7 @@ public sealed class HubFixture : IAsyncLifetime
         Claude.Reset();
         Speech.Reset();
         LiveSpeech.Reset();
+        Face.Reset();
         Tools.Reset();
         Settings.Update(s =>
         {
@@ -122,10 +125,10 @@ public sealed class HubFixture : IAsyncLifetime
     public Task<PuckClient> ConnectAsync(string? id = null) => PuckClient.ConnectAsync(Port, id);
 
     /// <summary>A new puck, approved through the web API, past its initial state messages.</summary>
-    public async Task<PuckClient> ConnectApprovedAsync(string? id = null, string name = "Puck-TEST")
+    public async Task<PuckClient> ConnectApprovedAsync(string? id = null, string name = "Puck-TEST", string[]? caps = null)
     {
         var puck = await ConnectAsync(id);
-        await puck.HelloAsync(name: name);
+        await puck.HelloAsync(name: name, caps: caps);
         var first = await puck.WaitForAsync("welcome");
         if (first["ok"]?.GetValue<bool>() != true)
         {

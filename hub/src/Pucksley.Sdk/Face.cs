@@ -7,10 +7,22 @@ namespace Pucksley.Sdk;
 /// </summary>
 public interface ITalkingFace
 {
-    /// <summary>Ready to take a reply now (the service is reachable and the avatar is set up).</summary>
+    /// <summary>
+    /// Ready to take a reply (the service is reachable and the avatar is set up, or it's stopped to
+    /// save resources and <see cref="BeginTurnAsync"/> will start it again first).
+    /// </summary>
     bool IsReady { get; }
 
-    /// <summary>Starts one reply. Throws (PluginException) when the face can't be used right now.</summary>
+    /// <summary>
+    /// A reply is likely soon (someone started talking to the puck): a face that stopped to save
+    /// resources starts getting ready now. Returns straight away.
+    /// </summary>
+    void Prepare() { }
+
+    /// <summary>
+    /// Starts one reply, waiting first if the face has to start again. Throws (PluginException) when
+    /// the face can't be used right now.
+    /// </summary>
     Task<ITalkingFaceTurn> BeginTurnAsync(CancellationToken cancel);
 }
 
